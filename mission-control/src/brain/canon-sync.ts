@@ -109,6 +109,8 @@ export function readVaultCanon(vault: string): { notes: CanonNote[]; skipped: st
 
 /** Brings the brain's vault canon docs in line with the vault. Workspace-wide (every department sees them). */
 export async function syncVaultCanon(db: Db, workspaceId: string, vault: string): Promise<SyncResult> {
+  // A vault without its HQ folder is a NAS share that did not mount: change nothing
+  if (!existsSync(path.join(vault, "HQ"))) return { added: 0, updated: 0, removed: 0, unchanged: 0, skipped: [`${vault} has no HQ folder (not mounted?): nothing synced`] };
   const { notes, skipped } = readVaultCanon(vault);
   const result: SyncResult = { added: 0, updated: 0, removed: 0, unchanged: 0, skipped };
   for (const n of notes) {
