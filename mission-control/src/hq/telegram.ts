@@ -4,6 +4,13 @@ import { AGENT_KEYS } from "./team";
 // Telegram front end. Long-polls the Bot API; only chat IDs on the allowlist
 // can run tasks. Anyone else is told their chat ID once, and nothing runs.
 
+export interface TelegramMessage {
+  dir: "in" | "out";
+  chatId: string;
+  text: string;
+  at: number;
+}
+
 export interface TelegramDeps {
   submit: (prompt: string, agent: string, chatId: string) => { taskId?: string; error?: string };
   queueText: () => string;
@@ -27,11 +34,25 @@ export class TelegramBot {
   private allowed: Set<string>;
   private deps: TelegramDeps;
   private stopped = false;
+  private msgs: TelegramMessage[] = [];
 
   constructor(token: string, allowed: Set<string>, deps: TelegramDeps) {
     this.token = token;
     this.allowed = allowed;
     this.deps = deps;
+  }
+
+  private logMsg(m: TelegramMessage) {
+    this.msgs.unshift(m);
+    if (this.msgs.length > 200) this.msgs.length = 200;
+  }
+
+  messages(limit = 100): TelegramMessage[] {
+    return this.msgs.slice(0, limit);
+  }
+
+  knownChats(): string[] {
+    return [...this.allowed];
   }
 
   private async call(method: string, params: Record<string, unknown>, timeoutMs = 40000) {
@@ -46,6 +67,7 @@ export class TelegramBot {
 
   async send(chatId: string, text: string) {
     const clean = redact(text || "(empty)").text;
+    this.logMsg({ dir: "out", chatId, text: clean.slice(0, 1000), at: Date.now() });
     for (let i = 0; i < clean.length; i += 4000) {
       await this.call("sendMessage", { chat_id: chatId, text: clean.slice(i, i + 4000) }, 20000);
     }
@@ -87,6 +109,7 @@ export class TelegramBot {
       }
       return;
     }
+    this.logMsg({ dir: "in", chatId, text: text.slice(0, 1000), at: Date.now() });
     let agent = "auto";
     if (text.startsWith("/")) {
       const [cmdRaw, ...rest] = text.slice(1).split(/\s+/);

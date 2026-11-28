@@ -4239,6 +4239,26 @@ app.post("/api/brain/sync-canon", requireToken, async (_req, res) => {
   }
 });
 
+// --- Telegram dashboard endpoints -------------------------------------------
+app.get("/api/telegram/messages", (_req, res) => {
+  if (!telegram) return res.json({ connected: false, messages: [], chats: [] });
+  res.json({ connected: true, messages: telegram.messages(), chats: telegram.knownChats() });
+});
+
+app.post("/api/telegram/send", requireToken, async (req, res) => {
+  if (!telegram) return res.status(503).json({ error: "Telegram not connected" });
+  const { chatId, text } = req.body as { chatId?: string; text?: string };
+  if (!text?.trim()) return res.status(400).json({ error: "text is required" });
+  const chat = chatId || [...TELEGRAM_ALLOWED][0];
+  if (!chat) return res.status(400).json({ error: "No allowed chat IDs configured" });
+  try {
+    await telegram.send(chat, text.trim());
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
 async function start() {
   if (brainEnabled()) {
     brain = await startBrain({

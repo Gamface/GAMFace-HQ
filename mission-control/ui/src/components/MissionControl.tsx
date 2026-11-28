@@ -51,7 +51,14 @@ interface MemoryItem {
   private?: boolean;
 }
 
-type RightTab = "commands" | "hive" | "memory";
+type RightTab = "commands" | "hive" | "memory" | "telegram";
+
+interface TelegramMsg {
+  dir: "in" | "out";
+  chatId: string;
+  text: string;
+  at: number;
+}
 type CenterTab = "output" | "preview" | "browser";
 
 const STATUS_STYLES: Record<AgentStatus, string> = {
@@ -124,6 +131,13 @@ export default function MissionControl() {
   const [hive, setHive] = useState<HiveEntry[]>([]);
   const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [newMemory, setNewMemory] = useState("");
+  const [tgMsgs, setTgMsgs] = useState<TelegramMsg[]>([]);
+  const [tgChats, setTgChats] = useState<string[]>([]);
+  const [tgConnected, setTgConnected] = useState(false);
+  const [tgDraft, setTgDraft] = useState("");
+  const [tgChatId, setTgChatId] = useState("");
+  const [tgSending, setTgSending] = useState(false);
+  const [tgError, setTgError] = useState<string | null>(null);
   const [autoScroll, setAutoScroll] = useState(true);
   const [dispatchError, setDispatchError] = useState<string | null>(null);
   const [system, setSystem] = useState<SystemInfo | null>(null);
@@ -170,12 +184,51 @@ export default function MissionControl() {
       .catch(() => {});
   useEffect(() => {
     if (rightTab === "commands") return;
+    if (rightTab === "telegram") return;
     const load = rightTab === "hive" ? loadHive : loadMemories;
     load();
     const timer = setInterval(load, 4000);
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rightTab, proj.query]);
+
+  useEffect(() => {
+    if (rightTab !== "telegram") return;
+    const load = () =>
+      fetch(`${HARNESS_URL}/api/telegram/messages`)
+        .then((r) => r.json())
+        .then((d: { connected: boolean; messages: TelegramMsg[]; chats: string[] }) => {
+          setTgConnected(d.connected);
+          setTgMsgs(d.messages);
+          setTgChats(d.chats);
+          if (!tgChatId && d.chats[0]) setTgChatId(d.chats[0]);
+        })
+        .catch(() => {});
+    load();
+    const timer = setInterval(load, 3000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rightTab]);
+
+  const sendTelegram = async () => {
+    if (!tgDraft.trim() || tgSending) return;
+    setTgSending(true);
+    setTgError(null);
+    try {
+      const res = await fetch(`${HARNESS_URL}/api/telegram/send`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ chatId: tgChatId || undefined, text: tgDraft.trim() }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error ?? "send failed");
+      setTgDraft("");
+    } catch (e) {
+      setTgError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setTgSending(false);
+    }
+  };
 
   const memoryAction = async (path: string, body?: unknown) => {
     await fetch(`${HARNESS_URL}/api/memories${path}`, {
@@ -424,6 +477,7 @@ export default function MissionControl() {
               ["commands", "Command Stream"],
               ["hive", "Hive Mind"],
               ["memory", `Memory${system?.memories ? ` (${system.memories})` : ""}`],
+              ["telegram", `✈ Telegram${tgConnected ? "" : " (off)"}`],
             ] as [RightTab, string][]
           ).map(([key, label]) => (
             <button
@@ -466,6 +520,20 @@ export default function MissionControl() {
             ) : (
               <div className="text-slate-600 italic">No team activity yet.</div>
             ))}
+          {rightTab === "telegram" && (
+            <div className="space-y-1">
+              {!tgConnected && <div className="text-slate-500 italic text-[11px]">Telegram bot is not running. Set TELEGRAM_BOT_TOKEN in tools/.env.</div>}
+              {tgConnected && tgMsgs.length === 0 && <div className="text-slate-600 italic">No messages yet.</div>}
+              {tgMsgs.map((m, i) => (
+                <div key={i} className={`flex flex-col gap-0.5 ${m.dir === "in" ? "items-start" : "items-end"}`}>
+                  <div className={`max-w-[90%] rounded-lg px-2.5 py-1.5 text-xs ${m.dir === "in" ? "bg-slate-800 text-slate-200" : "bg-sky-800 text-sky-100"}`}>
+                    {m.text}
+                  </div>
+                  <span className="text-[10px] text-slate-600">{new Date(m.at).toLocaleTimeString()}{tgChats.length > 1 ? ` · ${m.chatId}` : ""}</span>
+                </div>
+              ))}
+            </div>
+          )}
           {rightTab === "memory" && (
             <div className="space-y-2">
               <div className="flex gap-1">
@@ -521,6 +589,28 @@ export default function MissionControl() {
           )}
         </div>
 
+        {rightTab === "telegram" && tgConnected && (
+          <div className="space-y-1.5 mb-2">
+            {tgChats.length > 1 && (
+              <select value={tgChatId} onChange={(e) => setTgChatId(e.target.value)} className="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs text-slate-200">
+                {tgChats.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+            )}
+            <div className="flex gap-1.5">
+              <input
+                value={tgDraft}
+                onChange={(e) => setTgDraft(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendTelegram(); } }}
+                placeholder="Message to Telegram…"
+                className="flex-1 bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-sky-500"
+              />
+              <button onClick={() => void sendTelegram()} disabled={tgSending || !tgDraft.trim()} className="px-3 py-1.5 rounded bg-sky-700 hover:bg-sky-600 disabled:opacity-50 text-white text-xs font-medium">
+                Send
+              </button>
+            </div>
+            {tgError && <p className="text-rose-400 text-[11px]">{tgError}</p>}
+          </div>
+        )}
         <div className="space-y-2">
           <textarea
             value={prompt}
