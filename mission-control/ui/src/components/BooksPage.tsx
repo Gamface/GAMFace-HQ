@@ -594,7 +594,14 @@ function ChapterRow({ book, ch, i, busy, onChange }: { book: Book; ch: Chapter; 
           )}
           {ch.model && <p className="text-[11px] text-slate-600">Written by {ch.model}</p>}
           {error && <p className="text-xs text-rose-300">{error}</p>}
-          {(ch.text || ch.image) && (
+          {book.puzzle?.type === "sudoku" && pv && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button disabled={busy} onClick={() => void rewrite("puzzle")} className={quiet} title="A different grid at the same difficulty">
+                New puzzle
+              </button>
+            </div>
+          )}
+          {(ch.text || ch.image) && book.puzzle?.type !== "sudoku" && (
             <div className="flex flex-wrap items-center gap-2">
               {editing ? (
                 <>
@@ -623,7 +630,7 @@ function ChapterRow({ book, ch, i, busy, onChange }: { book: Book; ch: Chapter; 
                     </button>
                   )}
                   {book.kind === "puzzle" && (
-                    <button disabled={busy} onClick={() => void rewrite("puzzle")} className={quiet} title="Same people and places, new clues and answer">
+                    <button disabled={busy} onClick={() => void rewrite("puzzle")} className={quiet} title={book.puzzle?.type === "wordsearch" ? "Same words, a new grid" : "Same people and places, new clues and answer"}>
                       New puzzle
                     </button>
                   )}

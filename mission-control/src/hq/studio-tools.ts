@@ -135,6 +135,8 @@ export function studioTools(opts: {
   cardFile?: (name: string) => Buffer | null;
   /** How long a picture job (upscale, repaint) is waited for before Jarvis answers */
   jobWaitMs?: number;
+  /** Jarvis Vision looking at a picture (JPEG, base64) to answer a question about it */
+  look?: (jpeg: string, question: string) => Promise<string>;
 }): LocalToolServer {
   const { studio, chat } = opts;
   const jobWait = opts.jobWaitMs ?? 8 * 60_000;
@@ -145,6 +147,11 @@ export function studioTools(opts: {
     if (/^(pictures|outputs)\//.test(want)) return want;
     const card = opts.cardFile && IMAGE_EXT.test(want) && !/[\\/]/.test(want) ? opts.cardFile(want) : null;
     if (card) {
+      // Already copied to the Studio when the picture tool made it (the studio names it like this)
+      const stem = want.replace(/\.[a-z0-9]+$/i, "").normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50).replace(/-+$/, "");
+      const ext = (/\.[a-z0-9]+$/i.exec(want)?.[0] ?? "").toLowerCase();
+      const copied = (((await studio("/pictures")) as { pictures?: PictureOut[] }).pictures ?? []).find((p) => p.path === `pictures/${stem}${ext}`);
+      if (copied) return copied.path!;
       const added = (await studio("/pictures", { method: "POST", body: { filename: want, data: card.toString("base64") } })) as PictureOut;
       return added.path!;
     }
@@ -200,7 +207,7 @@ export function studioTools(opts: {
       "(it writes lyrics from the theme when you don't pass any). Songs and vocals take a few minutes on the graphics card: the tools start the job and the result appears on the Studio page; studio.job_status checks on it. " +
       "You can write lyrics yourself with studio.write_lyrics. Never say you can't write lyrics or reach the file: use these tools. " +
       "PICTURES: name a picture by its studio path (pictures/... or outputs/...), a picture's file name on this card, or a path on the PC. Picture tools never change the original: each makes a new file. " +
-      "To fix part of a picture: studio.preview_picture (it shows a pixel grid on the card and gives the size), then studio.edit_picture with boxes in those pixels. " +
+      "To fix part of a picture: studio.preview_picture with a question (Jarvis Vision looks at the grid and answers, e.g. with the pixel box around a thing), then studio.edit_picture with boxes in those pixels. " +
       "For print covers under 300 dpi, studio.upscale_picture. For a title on artwork use studio.picture_text (real, sharp text) rather than asking the picture model to draw letters.",
     timeoutMs: 10 * 60_000,
     tools: [
@@ -432,6 +439,10 @@ export function studioTools(opts: {
             boxes: { type: "array", items: box, description: "boxes to repaint, drawn in red" },
             keep: { type: "array", items: box, description: "boxes to keep, drawn in green" },
             grid: { type: "boolean" },
+            question: {
+              type: "string",
+              description: "ask Jarvis Vision about the preview, e.g. 'the pixel box [x0, y0, x1, y1] around the street sign' or 'are the red boxes on the sign?'",
+            },
           },
           required: ["pictures"],
         },
@@ -441,10 +452,20 @@ export function studioTools(opts: {
           const refs = [];
           for (const n of names) refs.push(await pictureRef(n));
           const out = (await studio("/pictures/preview", { method: "POST", body: { pictures: refs, boxes: a.boxes ?? [], keep: a.keep ?? [], grid: a.grid !== false } })) as PictureOut & { size?: number[] };
-          return {
-            ...shown(out, refs.length > 1 ? "Contact sheet" : "Preview"),
-            text: refs.length > 1 ? `Contact sheet of ${refs.length} pictures, numbered in order: ${refs.join(", ")}` : `${refs[0]} is ${out.size?.[0]}x${out.size?.[1]} pixels${out.gridStep ? `; grid lines every ${out.gridStep} px` : ""}. The preview is on the card.`,
-          };
+          let text = refs.length > 1 ? `Contact sheet of ${refs.length} pictures, numbered in order: ${refs.join(", ")}` : `${refs[0]} is ${out.size?.[0]}x${out.size?.[1]} pixels${out.gridStep ? `; grid lines every ${out.gridStep} px` : ""}. The preview is on the card.`;
+          const question = str(a.question, 600);
+          if (question && opts.look && out.preview) {
+            const ctx =
+              refs.length > 1
+                ? `This is a numbered contact sheet of ${refs.length} pictures.`
+                : `This preview of a ${out.size?.[0]}x${out.size?.[1]} pixel picture has yellow grid lines every ${out.gridStep} px, labelled with their pixel position along the top and left edges${(a.boxes as unknown[] | undefined)?.length ? "; red boxes mark what will be repainted" : ""}${(a.keep as unknown[] | undefined)?.length ? ", green boxes what is kept" : ""}. Give positions in the picture's own pixels, read from the grid labels.`;
+            try {
+              text += `\n\nJarvis Vision says: ${(await opts.look(out.preview, `${ctx}\n\n${question}`)).trim()}`;
+            } catch (e) {
+              text += `\n\n(Jarvis Vision couldn't look at it: ${e instanceof Error ? e.message : String(e)})`;
+            }
+          }
+          return { ...shown(out, refs.length > 1 ? "Contact sheet" : "Preview"), text };
         },
       },
       {

@@ -106,3 +106,22 @@ test("picture tools: a card picture goes to the studio, edits wait for the job a
   assert.match(edit.text, /Repainted 1 part: outputs\/pictures\/e\/e\.png \(1216x832\)/);
   assert.equal(edit.media?.[0].data, "REVG");
 });
+
+test("the picture preview can ask Jarvis Vision where things are, reading the grid", async () => {
+  let asked: { jpeg: string; q: string } | null = null;
+  const studio = async (path: string) => {
+    if (path === "/pictures/preview") return { file: "outputs/pictures/p/p-grid.jpg", width: 1216, height: 832, size: [1216, 832], gridStep: 100, preview: "R1JJRA" };
+    throw new Error("unexpected " + path);
+  };
+  const look = async (jpeg: string, q: string) => {
+    asked = { jpeg, q };
+    return "The sign is at about [820, 140, 1010, 330].";
+  };
+  const client = new ToolsClient("", [studioTools({ studio, chat: (async () => ({})) as never, look })]);
+  const out = await client.call("studio", "preview_picture", { pictures: ["outputs/pictures/x.png"], question: "the pixel box around the street sign" });
+  assert.match(out.text, /grid lines every 100 px[\s\S]*Jarvis Vision says: The sign is at about \[820, 140, 1010, 330\]/);
+  assert.equal(asked!.jpeg, "R1JJRA");
+  assert.match(asked!.q, /1216x832 pixel picture has yellow grid lines every 100 px[\s\S]*street sign/);
+  const plain = await client.call("studio", "preview_picture", { pictures: ["outputs/pictures/x.png"] });
+  assert.doesNotMatch(plain.text, /Jarvis Vision/, "no question, no vision call");
+});

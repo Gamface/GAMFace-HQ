@@ -192,7 +192,7 @@ const TOOLS_URL = process.env.TOOLS_URL || "";
 // The music studio's own tools for Jarvis (find and add tracks, lyrics, vocals, songs) run here
 const tools =
   TOOLS_URL || STUDIO_URL
-    ? new ToolsClient(TOOLS_URL.replace(/\/+$/, ""), STUDIO_URL ? [studioTools({ studio: studioFetch, chat: roleJson("planner"), cardFile: (name) => files.read(name) })] : [])
+    ? new ToolsClient(TOOLS_URL.replace(/\/+$/, ""), STUDIO_URL ? [studioTools({ studio: studioFetch, chat: roleJson("planner"), cardFile: (name) => files.read(name), look: lookAtPicture })] : [])
     : null;
 // Logos, pictures, clips, music and fonts the Coder may use, and the brand
 const assets = new Assets(DATA_DIR);
@@ -991,6 +991,12 @@ async function useTools(task: Task, request: string, signal: AbortSignal, push: 
       const out = await tools.call(server, tool, args, { approved: Boolean(ask) });
       if (out.media?.length) {
         const names = saveToolMedia(task, `${server}-${typeof args.prompt === "string" ? args.prompt : tool}`, out.media);
+        // Pictures the picture tool makes also land in the Studio's Pictures, ready to edit there
+        if (STUDIO_URL && server !== "studio")
+          out.media.forEach((m, k) => {
+            if (m.mimeType === "video/mp4" || !names[k]) return;
+            studioFetch("/pictures", { method: "POST", body: { filename: names[k], data: m.data } }).catch((e) => hive.log("studio", "error", `couldn't copy ${names[k]} to the Studio: ${e instanceof Error ? e.message : e}`, task.id));
+          });
         const clip = out.media.some((m) => m.mimeType === "video/mp4");
         const what = clip ? "clip" : "picture";
         push(`${clip ? "🎬" : "🖼"} ${clip ? "Clip" : "Picture"}${names.length > 1 ? "s" : ""} saved on the card: ${names.join(", ")}\n`);
@@ -2459,8 +2465,12 @@ app.get("/api/system", async (_req: Request, res: Response) => {
     }));
     const vramUsedGB = Math.round(((ps.models ?? []).reduce((n, m) => n + (m.size_vram || 0), 0) / 1024 ** 3) * 10) / 10;
     res.json({ ollama: "up", url: OLLAMA_BASE_URL, model, models: loaded, vramUsedGB, vramTotalGB: GPU_VRAM_GB, ...queueInfo });
-  } catch {
-    res.json({ ollama: "down", url: OLLAMA_BASE_URL, model, models: [], vramUsedGB: 0, vramTotalGB: GPU_VRAM_GB, ...queueInfo });
+  } catch (e) {
+    // Why, so the dashboard can tell "not answering" from "too slow" from "wrong address"
+    const err = e as Error & { cause?: { code?: string } };
+    const why =
+      err.name === "TimeoutError" ? "didn't answer within 2 s (busy loading a model, or stuck)" : err.cause?.code === "ECONNREFUSED" ? "refused the connection (not running on that port)" : err.cause?.code === "ENOTFOUND" ? "address not found" : err.message;
+    res.json({ ollama: "down", ollamaError: `${OLLAMA_BASE_URL} ${why}`, url: OLLAMA_BASE_URL, model, models: [], vramUsedGB: 0, vramTotalGB: GPU_VRAM_GB, ...queueInfo });
   }
 });
 
@@ -2888,6 +2898,21 @@ const STUDIO_ROUTES: { method: string; path: RegExp }[] = [
   { method: "POST", path: /^\/jobs\/[a-f0-9]{12}\/cancel$/ },
   { method: "DELETE", path: /^\/songs\/[a-f0-9]{12}$/ },
 ];
+
+/** Jarvis Vision looks at a picture for a tool (the picture preview grid) and answers in a few sentences. */
+async function lookAtPicture(jpeg: string, question: string): Promise<string> {
+  const out = await gateway.stream(
+    "vision",
+    [
+      { role: "system", content: "You are Jarvis Vision. Look carefully at the picture and answer exactly what is asked, briefly. When asked where something is, give a pixel box [x0, y0, x1, y1] read from the grid labels, a little larger than the thing itself." },
+      { role: "user", content: question, images: [jpeg] },
+    ],
+    AbortSignal.timeout(180_000),
+    () => {},
+    (note) => hive.log("vision", "policy", note),
+  );
+  return out.text.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+}
 
 /** The harness's own calls to the studio (Jarvis's studio tools). Throws the studio's error. */
 async function studioFetch(sub: string, init: { method?: string; body?: unknown } = {}): Promise<unknown> {

@@ -278,9 +278,17 @@ export default function MissionControl() {
                   ? "bg-amber-950 border-amber-800 text-amber-300"
                   : "bg-slate-800 border-slate-700"
             }`}
-            title="From Ollama /api/ps. Under 100% means part of the model runs on the CPU."
+            title={
+              !system
+                ? "The dashboard can't reach the harness (http://localhost:3010), so it can't tell how Ollama is. Check: docker compose ps harness"
+                : system.ollama === "down"
+                  ? `The harness can't reach Ollama: ${system.ollamaError ?? system.url ?? ""}`
+                  : "From Ollama /api/ps. Under 100% means part of the model runs on the CPU."
+            }
           >
-            {!system || system.ollama === "down"
+            {!system
+              ? "Harness: not answering"
+              : system.ollama === "down"
               ? "Ollama: down"
               : gpu
                 ? `GPU: ${gpu.vramPct}% of ${gpu.sizeGB} GB`

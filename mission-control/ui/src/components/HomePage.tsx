@@ -12,6 +12,9 @@ import type { View } from "./Nav";
 
 export interface SystemInfo {
   ollama: "up" | "down";
+  /** Why the harness can't reach Ollama (address and reason) */
+  ollamaError?: string;
+  url?: string;
   model: string;
   models: { name: string; sizeGB: number; vramPct: number }[];
   running: string | null;
@@ -259,7 +262,10 @@ export default function HomePage({
   const cloudAgents = TEAM.filter((a) => isCloud(agents[a]?.model));
   const hour = new Date(now).getHours();
   const greeting = hour < 5 ? "Good night" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
-  const down = !system || system.ollama === "down";
+  // No answer from the harness says nothing about Ollama: say which one is down
+  const noHarness = !system;
+  const down = noHarness || system.ollama === "down";
+  const downText = noHarness ? "Harness not answering" : "Ollama down";
   const vramUsed = system?.vramUsedGB ?? 0;
   const vramTotal = system?.vramTotalGB ?? 16;
   const projectOnly = memories.filter((m) => m.project).length;
@@ -306,7 +312,7 @@ export default function HomePage({
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
-          {chip(!down, down ? "Ollama down" : `Ollama · ${system?.speed ? `${Math.round(system.speed.tokensPerSec)} tok/s` : "up"}`)}
+          {chip(!down, down ? downText : `Ollama · ${system?.speed ? `${Math.round(system.speed.tokensPerSec)} tok/s` : "up"}`)}
           {chip(Boolean(system?.obsidian), system?.obsidian ? "Brain online" : "No vault")}
           {active.length > 0 && chip(true, `${active.length} card${active.length === 1 ? "" : "s"} active`, true)}
           <div className="text-right ml-2 hidden sm:block">
@@ -351,7 +357,7 @@ export default function HomePage({
         </Card>
 
         {/* System */}
-        <Card title="System" right={down ? "Ollama down" : (system?.preset ?? "custom models")} className="lg:col-span-4 max-lg:order-3">
+        <Card title="System" right={down ? downText : (system?.preset ?? "custom models")} className="lg:col-span-4 max-lg:order-3">
           <div className="flex items-baseline justify-between text-[11px] font-mono text-slate-400">
             <span>VRAM</span>
             <span>
@@ -368,7 +374,7 @@ export default function HomePage({
           </div>
           <div className="mt-3 text-[10px] font-mono tracking-wider text-slate-500 uppercase">Loaded models</div>
           <ul className="mt-1 space-y-1 text-xs font-mono">
-            {!system?.models.length && <li className="text-slate-600">{down ? "Ollama isn't answering" : "None loaded (idle)"}</li>}
+            {!system?.models.length && <li className="text-slate-600">{noHarness ? "The dashboard can't reach the harness (docker compose ps harness)" : down ? `Ollama isn't answering: ${system?.ollamaError ?? ""}` : "None loaded (idle)"}</li>}
             {system?.models.map((m) => (
               <li key={m.name} className="flex justify-between gap-2">
                 <span className="text-slate-200 truncate">{m.name}</span>

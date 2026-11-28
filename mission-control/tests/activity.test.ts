@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { cleanWords, makeSudoku, makeWordsearch, solveSudoku } from "../src/hq/activity";
 import { answerHtml, makePuzzle, puzzleFacts, puzzleHtml, puzzleReady, rng } from "../src/hq/puzzles";
-import { bookHtml, bookMarkdown, newBook, nextStep, runStep, type Book } from "../src/hq/books";
+import { bookHtml, bookMarkdown, newBook, nextStep, rewriteChapter, runStep, type Book } from "../src/hq/books";
 
 test("word search: every word is in the grid where it says", () => {
   const words = ["Lion", "Tiger", "Zebra", "Giraffe", "Hippo", "Rhino", "Cheetah", "Monkey", "Parrot", "Elephant"];
@@ -61,4 +61,13 @@ test("a sudoku book is planned, outlined and made without a model", async () => 
   assert.ok(book.chapters.every((c) => puzzleReady(c.puzzle)));
   assert.match(bookHtml(book, { trim: "8.5x11" }), /Answer key[\s\S]*class="sudoku small"/);
   assert.match(bookMarkdown(book), /------\+-------\+------/);
+  // "New puzzle" makes a different grid, again without a model
+  const before = book.chapters[1].puzzle!.givens!.join("");
+  assert.equal(rewriteChapter(book, 1, undefined, "puzzle"), null);
+  const step = nextStep(book);
+  assert.deepEqual(step, { kind: "chapter", n: 1 });
+  await runStep(book, step!, model as never, new AbortController().signal);
+  assert.ok(puzzleReady(book.chapters[1].puzzle));
+  assert.notEqual(book.chapters[1].puzzle!.givens!.join(""), before);
+  assert.equal(nextStep(book), null);
 });
