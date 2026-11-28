@@ -125,3 +125,12 @@ that project's facts plus General ones, never another project's; rows written by
 other clients (notes, run conclusions) have no project and count as General.
 Deleting a project deletes its facts. No migration is needed: the field lives in
 the existing `metadata` column.
+
+## Backups
+
+The `brain-backup` service (`brain/backup.sh`) writes a compressed `pg_dump` of `agent_brain`
+every night (`BRAIN_BACKUP_AT`, default 03:17 in `ROUTINE_TZ`) to `BRAIN_BACKUP_DIR` (default
+`<vault>/Backups/brain`), keeping the newest `BRAIN_BACKUP_KEEP` (14). It also makes one at
+start-up when there's none from today. A backup now:
+`docker compose exec brain-backup bash /backup.sh now`. Restoring is at the top of
+`brain/backup.sh` (it replaces the whole database: stop the harness first).

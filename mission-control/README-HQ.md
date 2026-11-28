@@ -93,6 +93,14 @@ learned in a project is only recalled there (and General ones everywhere), and a
 kept on this PC keeps all its memories private. Move one with
 `POST /api/memories/:id/move {"project": "<id>" | null}`. Details: [brain/README.md](brain/README.md).
 
+**Nightly backup:** the `brain-backup` service dumps the whole brain (memories, canon docs,
+graph, trackers) every night at 03:17 to `<vault>/Backups/brain/brain-<date>.sql.gz` and keeps
+the newest 14, so it travels with the vault (NAS, GitHub backup). Change it with
+`BRAIN_BACKUP_DIR`, `BRAIN_BACKUP_AT` and `BRAIN_BACKUP_KEEP` in `.env`; make one now with
+`docker compose exec brain-backup bash /backup.sh now`; restore steps are at the top of
+`brain/backup.sh`. The dumps hold your private memories in plain text: keep any repository
+they reach private.
+
 ## Privacy, spend caps and read-only runs
 
 Every model request, including routing, memory, browser steps, delegation,
