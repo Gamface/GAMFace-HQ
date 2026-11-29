@@ -80,6 +80,34 @@ test("Jarvis's studio tools: add vocals writes lyrics and starts the job; nothin
   assert.match(bad.text, /More than one song/);
 });
 
+test("Jarvis's clip tools: recent exports are copied into a media folder and made into a video", async () => {
+  const calls: { path: string; method?: string; body?: unknown }[] = [];
+  const studio = async (path: string, init: { method?: string; body?: unknown } = {}) => {
+    calls.push({ path, ...init });
+    if (path === "/songs") return { songs: SONGS };
+    if (path.startsWith("/shared")) return { files: [{ path: "toonbee-cartoon.mp4", folder: "downloads", sizeMB: 12, modified: Date.now() }, { path: "doodle.mp4", folder: "downloads", sizeMB: 4, modified: Date.now() - 3600_000 }] };
+    if (path === "/media/import") return { folder: "cartoons", name: String((init.body as { path: string }).path) };
+    if (path === "/jobs") return { id: "gggggggggggg", title: "Beat-cut edit" };
+    throw new Error("unexpected " + path);
+  };
+  const client = new ToolsClient("", [studioTools({ studio, chat: (async () => ({})) as never })]);
+  const found = await client.call("studio", "find_clips", { recent_hours: 24 });
+  assert.match(found.text, /downloads: toonbee-cartoon\.mp4 \(12 MB/);
+  assert.equal(calls.at(-1)!.path, "/shared?kind=video&q=&recent=24");
+
+  await assert.rejects(client.call("studio", "add_clips", { recent_hours: 24, folder: "cartoons" }), /needs your approval/);
+  const added = await client.call("studio", "add_clips", { recent_hours: 24, folder: "cartoons" }, { approved: true });
+  assert.match(added.text, /In media folder "cartoons": toonbee-cartoon\.mp4, doodle\.mp4/);
+  assert.deepEqual(calls.filter((c) => c.path === "/media/import").map((c) => c.body), [
+    { path: "toonbee-cartoon.mp4", folder: "cartoons" },
+    { path: "doodle.mp4", folder: "cartoons" },
+  ]);
+
+  const video = await client.call("studio", "make_video", { kind: "beat_edit", clips: "cartoons", song: "all blacks" }, { approved: true });
+  assert.match(video.text, /Started Beat-cut edit \(job gggggggggggg\)/);
+  assert.deepEqual(calls.at(-1)!.body, { type: "beat_edit", title: undefined, aspect: "16:9", media: "media/cartoons", song: "aaaaaaaaaaaa", pace: "medium" });
+});
+
 test("the studio tools make the Tools teammate available on their own", () => {
   setToolsSummary("studio: add_vocals (asks first: Sings lyrics…)", ["studio.add_vocals"]);
   assert.equal(toolsAvailable(), true);

@@ -292,6 +292,14 @@ Songs come from the music library; upload clips, photos and recordings into **me
 (up to 200 MB each, kept in `data/studio/media`). Finished videos play on the page and land in
 `data/studio/outputs`.
 
+**Clips from other apps** (InstaDoodle whiteboard videos, ToonBee cartoons, phone videos):
+export them to Downloads (`DOWNLOADS_DIR` in `.env`). Then either use **Add from your PC folders**
+under Your media (newest first; Add or Add all into the media folder), or ask Jarvis: "make a
+beat-cut video to All Blacks from the cartoons I exported today". His tools are
+`studio.find_clips` (with `recent_hours`), `studio.add_clips` (into a media folder) and
+`studio.make_video` (beat_edit, themed_video, narrated, captions, shorts); adding and making ask
+first. He can't drive InstaDoodle or ToonBee themselves: neither has an API.
+
 | Workflow | What you get |
 |---|---|
 | **Themed music video** | Real photos and video clips that fit the song's theme ("open road, sunset over the sea", or the song's own style when left empty), cut to the beat with lyrics and a title. Footage comes from **free stock** (Pexels and Pixabay: get free keys at pexels.com/api and pixabay.com/api/docs and put them in `PEXELS_API_KEY` / `PIXABAY_API_KEY` in `.env`), **photo-real AI pictures** from ComfyUI on the graphics card, and/or **your media folder**, in any mix. Every stock shot's photographer and page goes in `credits.txt`; the footage is kept as a media folder (`themed-<title>`) so you can reuse or trim it |

@@ -3105,7 +3105,7 @@ app.post("/api/books/:id/cover/upscale", requireToken, async (req, res) => {
 // Reading is open like the rest of the API; changes need the token.
 const STUDIO_ROUTES: { method: string; path: RegExp }[] = [
   { method: "GET", path: /^\/(health|songs|jobs|outputs|media|import|pictures|shared|pictures\/thumb)$/ },
-  { method: "POST", path: /^\/(media|songs\/import|pictures|pictures\/(import|text|svg|preview|composite|convert|finish|palette))$/ },
+  { method: "POST", path: /^\/(media|media\/import|songs\/import|pictures|pictures\/(import|text|svg|preview|composite|convert|finish|palette))$/ },
   { method: "DELETE", path: /^\/(outputs|pictures)\/[A-Za-z0-9._/%-]+$/ },
   { method: "GET", path: /^\/(songs|jobs)\/[a-f0-9]{12}$/ },
   { method: "GET", path: /^\/files\/[A-Za-z0-9._/-]+$/ },

@@ -40,6 +40,99 @@ const quiet = `${btn} border border-slate-700 text-slate-300 hover:bg-slate-800`
 const isVideo = (n: string) => /\.(mp4|mov|mkv|webm|avi|m4v)$/i.test(n);
 const isAudio = (n: string) => /\.(wav|mp3|m4a|flac|ogg)$/i.test(n);
 
+interface SharedClip {
+  path: string;
+  folder: string;
+  sizeMB: number;
+  modified: number;
+}
+
+/** Clips from the PC folders shared with the studio (Downloads, Pictures, Music), newest first:
+ * InstaDoodle and ToonBee exports, phone videos. "Add" copies one into the media folder. */
+function FromPc({ folder, onAdded }: { folder: string; onAdded: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const [hours, setHours] = useState(48);
+  const [clips, setClips] = useState<SharedClip[] | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState("");
+  const search = useCallback(() => {
+    setNote(null);
+    getJson<{ files: SharedClip[]; error?: string }>(`/api/studio/shared?kind=video&q=${encodeURIComponent(q)}&recent=${q.trim() ? 0 : hours}`)
+      .then((r) => {
+        setClips(r.files);
+        if (r.error) setNote(r.error);
+      })
+      .catch((e) => setNote(errText(e)));
+  }, [q, hours]);
+  useEffect(() => {
+    if (open) search();
+  }, [open, search]);
+  const add = async (list: SharedClip[]) => {
+    for (const c of list) {
+      setBusy(c.path);
+      try {
+        await send("POST", "/api/studio/media/import", { path: c.path, folder });
+      } catch (e) {
+        setNote(`${c.path}: ${errText(e)}`);
+        setBusy("");
+        return;
+      }
+    }
+    setBusy("");
+    setNote(`Added ${list.length === 1 ? list[0].path : `${list.length} clips`} to ${folder}.`);
+    onAdded();
+  };
+  if (!open)
+    return (
+      <button onClick={() => setOpen(true)} className={quiet}>
+        Add from your PC folders (InstaDoodle, ToonBee exports…)
+      </button>
+    );
+  return (
+    <div className="rounded border border-slate-800 p-2 space-y-2">
+      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+        <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && search()} placeholder="Search by name" className={`${input} w-44`} />
+        {!q.trim() && (
+          <select value={hours} onChange={(e) => setHours(Number(e.target.value))} className={`${input} w-40`} aria-label="Saved in">
+            <option value={24}>Saved today</option>
+            <option value={48}>Last 2 days</option>
+            <option value={168}>Last week</option>
+            <option value={720}>Last month</option>
+            <option value={0}>Any time</option>
+          </select>
+        )}
+        <button onClick={search} className={quiet}>Search</button>
+        {clips && clips.length > 1 && (
+          <button disabled={Boolean(busy)} onClick={() => void add(clips.slice(0, 30))} className={quiet}>
+            Add all {Math.min(clips.length, 30)} to {folder}
+          </button>
+        )}
+        <button onClick={() => setOpen(false)} className="ml-auto text-slate-500 hover:text-slate-300">Close</button>
+      </div>
+      {note && <p className="text-[11px] text-slate-400">{note}</p>}
+      {clips && clips.length === 0 && <p className="text-[11px] text-slate-500">No videos found. Export from InstaDoodle or ToonBee to Downloads (DOWNLOADS_DIR in .env must point at it).</p>}
+      {clips && clips.length > 0 && (
+        <ul className="text-[11px] text-slate-400 space-y-1 max-h-56 overflow-y-auto">
+          {clips.map((c) => (
+            <li key={`${c.folder}/${c.path}`} className="flex items-center gap-2">
+              <span className="flex-1 truncate text-slate-300" title={`${c.folder}: ${c.path}`}>
+                {c.path}
+              </span>
+              <span className="text-slate-500 shrink-0">
+                {c.sizeMB} MB · {new Date(c.modified).toLocaleDateString()}
+              </span>
+              <button disabled={Boolean(busy)} onClick={() => void add([c])} className="text-cyan-300 hover:text-cyan-200 disabled:opacity-50 shrink-0">
+                {busy === c.path ? "Adding…" : "Add"}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <label className="block text-xs text-slate-400">
@@ -195,6 +288,7 @@ export default function VideoStudio({ songs, onJob, comfy, voice, stockKeys }: {
           </label>
           <span className="text-[11px] text-slate-500">Up to 200 MB each. A beat-cut edit uses a whole folder.</span>
         </div>
+        <FromPc folder={folder} onAdded={loadMedia} />
         {media.length > 0 && (
           <ul className="text-[11px] text-slate-400 space-y-0.5">
             {media.map((m) => (

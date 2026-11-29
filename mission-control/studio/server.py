@@ -16,6 +16,8 @@ Windows (COMFY_URL); everything else runs here on the CPU.
   DELETE /outputs/<path>              move a finished file to data/.trash (it can be put back)
   POST /jobs {type, ...}              split | song | vocals | practice | karaoke | sheet | daw | upscale | edit
   GET  /jobs, /jobs/<id>; POST /jobs/<id>/cancel
+  GET  /shared?kind=video|clips&q=&recent=<hours>   clips in the shared PC folders, newest first with recent
+  POST /media/import {path, folder}   copy a clip or photo from a shared folder into a media folder
   POST /jobs/<id>/retry {prompt?, lyrics?, ...}  run a failed or cancelled job again with the same
                                       settings (and the prompt, lyrics or other settings you change)
   GET  /outputs                       finished work, newest first
@@ -158,10 +160,15 @@ class Handler(BaseHTTPRequestHandler):
                 from urllib.parse import parse_qs, urlparse
 
                 qs = parse_qs(urlparse(self.path).query)
-                exts = imports.IMAGES if qs.get("kind", ["pictures"])[0] == "pictures" else imports.AUDIO
+                kind = qs.get("kind", ["pictures"])[0]
+                exts = {"pictures": imports.IMAGES, "video": imports.VIDEOS, "clips": imports.VIDEOS | imports.IMAGES}.get(kind, imports.AUDIO)
                 if not imports.roots():
                     return self.send(200, {"files": [], "error": "No folder is shared with the studio: set MUSIC_DIR, PICTURES_DIR or DOWNLOADS_DIR in mission-control/.env"})
-                return self.send(200, {"files": imports.find_any(qs.get("q", [""])[0][:200], exts), "folders": [r[0] for r in imports.roots()]})
+                try:
+                    recent = max(0.0, min(24 * 90, float(qs.get("recent", ["0"])[0] or 0)))
+                except ValueError:
+                    recent = 0.0
+                return self.send(200, {"files": imports.find_any(qs.get("q", [""])[0][:200], exts, recent), "folders": [r[0] for r in imports.roots()]})
             if p == ["import"]:
                 from urllib.parse import parse_qs, urlparse
 
@@ -265,6 +272,9 @@ class Handler(BaseHTTPRequestHandler):
                 job = jobs.add(kind, params, job_title(kind, params, library))
                 worker.wake.set()
                 return self.send(201, job)
+            if p == ["media", "import"]:
+                src = imports.resolve_any(str(body.get("path") or ""), imports.VIDEOS | imports.IMAGES, str(body.get("folder_from") or ""))
+                return self.send(201, videojobs.import_media(src, str(body.get("folder") or ""), DATA))
             if p == ["media"]:
                 try:
                     return self.send(201, videojobs.save_media(str(body.get("folder") or ""), str(body.get("filename") or ""), str(body.get("data") or ""), DATA))

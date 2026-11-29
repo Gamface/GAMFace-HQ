@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import re
+import shutil
 import time
 from pathlib import Path
 
@@ -57,6 +58,28 @@ def save_media(folder: str, filename: str, data_b64: str, root: Path | None = No
         n += 1
     dest.write_bytes(raw)
     return {"folder": folder, "name": dest.name, "path": str(dest.relative_to(root or DATA)), "bytes": len(raw)}
+
+
+def import_media(src: Path, folder: str, root: Path | None = None) -> dict:
+    """Copies a clip or photo from a shared PC folder (an InstaDoodle or ToonBee export in
+    Downloads, say) into a media folder, ready for beat-cut edits, narrated videos and captions."""
+    folder = slug(folder or "my-clips", "my-clips")[:40]
+    ext = src.suffix.lower()
+    if ext not in MEDIA_EXT:
+        raise ValueError(f"{src.name}: use a video, photo, audio or .txt file")
+    if src.stat().st_size > MAX_MEDIA:
+        raise ValueError(f"{src.name} is over {MAX_MEDIA // 1024 // 1024} MB")
+    d = media_root(root) / folder
+    d.mkdir(parents=True, exist_ok=True)
+    dest = d / f"{slug(src.stem, 'file')}{ext}"
+    n = 2
+    while dest.exists():
+        if dest.stat().st_size == src.stat().st_size:  # already copied
+            return {"folder": folder, "name": dest.name, "path": str(dest.relative_to(root or DATA)), "bytes": dest.stat().st_size, "already": True}
+        dest = d / f"{slug(src.stem, 'file')}-{n}{ext}"
+        n += 1
+    shutil.copyfile(src, dest)
+    return {"folder": folder, "name": dest.name, "path": str(dest.relative_to(root or DATA)), "bytes": dest.stat().st_size}
 
 
 def list_media(root: Path | None = None) -> list[dict]:
