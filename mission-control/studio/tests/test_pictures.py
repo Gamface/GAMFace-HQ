@@ -193,3 +193,30 @@ class SharedFolderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FinishTests(unittest.TestCase):
+    def setUp(self):
+        self.data = Path(tempfile.mkdtemp())
+        self.pic = pictures.add(png(), "cover.png", self.data)["path"]
+
+    def test_finish_whole_and_in_a_box(self):
+        p = pictures.path_of(self.pic, self.data)
+        out = pictures.finish(p, {"auto": True, "contrast": 1.3, "saturation": 1.2, "warmth": 0.5, "sharpen": 1, "vignette": 0.6, "grain": 0.3}, data=self.data)
+        im = Image.open(self.data / out["file"]).convert("RGB")
+        self.assertEqual(im.size, (400, 300))
+        self.assertLess(sum(im.getpixel((0, 0))), sum(im.getpixel((100, 150))) + 60, "the corners are darkened")
+        boxed = pictures.finish(p, {"brightness": 2.0}, [0, 0, 100, 100], data=self.data)
+        b = Image.open(self.data / boxed["file"]).convert("RGB")
+        self.assertGreater(sum(b.getpixel((50, 50))), sum((30, 60, 200)) + 50, "brighter inside the box")
+        self.assertEqual(b.getpixel((350, 250)), (220, 40, 40), "untouched outside it")
+        with self.assertRaises(ValueError):
+            pictures.finish(p, {"explode": 1}, data=self.data)
+        with self.assertRaises(ValueError):
+            pictures.finish(p, {}, data=self.data)
+
+    def test_palette(self):
+        pal = pictures.palette(pictures.path_of(self.pic, self.data))
+        self.assertRegex(pal["bg"], r"^#[0-9a-f]{6}$")
+        self.assertNotEqual(pal["bg"], pal["accent"])
+        self.assertIn(pal["fg"], ("#ffffff", "#1a1a1a"))

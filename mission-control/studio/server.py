@@ -305,6 +305,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(201, pictures.preview([pictures.path_of(str(n), DATA) for n in names[:12]], body.get("grid", True) is not False, body.get("boxes") or [], body.get("keep") or [], DATA))
         if op == ["composite"]:
             return self.send(201, pictures.composite(pic("base"), pic("source"), body.get("source_box") or [], body.get("at") or [], float(body.get("scale") or 1), int(body.get("feather", 12)), body.get("match", True) is not False, str(body.get("key") or ""), DATA))
+        if op == ["finish"]:
+            ops = body.get("ops")
+            if not isinstance(ops, dict):
+                return self.send(400, {"error": "ops is an object, e.g. {\"contrast\": 1.2, \"vignette\": 0.4}"})
+            return self.send(201, pictures.finish(pic(), ops, body.get("box") or None, DATA))
+        if op == ["palette"]:
+            return self.send(200, pictures.palette(pic()))
         if op == ["convert"]:
             return self.send(201, pictures.convert(pic(), str(body.get("to") or ""), DATA, max(0, min(20000, int(body.get("max_side") or 0)))))
         return self.send(404, {"error": "Not found"})

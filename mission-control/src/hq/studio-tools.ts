@@ -201,7 +201,7 @@ export function studioTools(opts: {
   return {
     name: "studio",
     description:
-      "Mission Control's studio: find tracks in the user's Music folder, add them, write lyrics, sing lyrics over an instrumental, make songs (ACE-Step); and work on pictures: text on artwork, SVG designs, upscale 4x, repaint parts, composite, convert",
+      "Mission Control's studio: find tracks in the user's Music folder, add them, write lyrics, sing lyrics over an instrumental, make songs (ACE-Step); and work on pictures: text on artwork, SVG designs, upscale 4x, repaint parts, finishing (contrast, colour, sharpen, vignette), composite, convert",
     notes:
       "To put lyrics on a track the user names (a file path like C:\\Users\\...\\Song.mp3, or a title): studio.list_songs to see if it's already in the studio; if not, studio.find_music then studio.import_song with the path; then studio.add_vocals with that song " +
       "(it writes lyrics from the theme when you don't pass any). Songs and vocals take a few minutes on the graphics card: the tools start the job and the result appears on the Studio page; studio.job_status checks on it. " +
@@ -489,6 +489,34 @@ export function studioTools(opts: {
         run: async (a) => {
           const body = { base: await pictureRef(a.base), source: await pictureRef(a.source), source_box: a.source_box, at: a.at, scale: num(a.scale) ?? 1, feather: num(a.feather) ?? 12, match: a.match !== false, key: str(a.key, 8) };
           return shown((await studio("/pictures/composite", { method: "POST", body })) as PictureOut, "Made");
+        },
+      },
+      {
+        name: "finish_picture",
+        description: "Finishing touches on a picture, whole or inside a box: auto contrast, brightness, contrast, saturation, warmth, sharpen, vignette, film grain",
+        inputSchema: {
+          type: "object",
+          properties: {
+            picture: { type: "string" },
+            auto: { type: "boolean", description: "auto contrast (levels)" },
+            brightness: { type: "number", description: "1 = as is, 0.5-2" },
+            contrast: { type: "number", description: "1 = as is, 0.5-2" },
+            saturation: { type: "number", description: "1 = as is, 0 = grey, up to 2" },
+            warmth: { type: "number", description: "-1 cool to +1 warm" },
+            sharpen: { type: "number", description: "0-3" },
+            vignette: { type: "number", description: "0-1, darker corners" },
+            grain: { type: "number", description: "0-1, film grain" },
+            box,
+          },
+          required: ["picture"],
+        },
+        readOnly: true,
+        run: async (a) => {
+          const ops: Record<string, unknown> = {};
+          for (const k of ["brightness", "contrast", "saturation", "warmth", "sharpen", "vignette", "grain"]) if (num(a[k]) !== undefined) ops[k] = num(a[k]);
+          if (a.auto === true) ops.auto = true;
+          const out = (await studio("/pictures/finish", { method: "POST", body: { picture: await pictureRef(a.picture), ops, ...(Array.isArray(a.box) ? { box: a.box } : {}) } })) as PictureOut;
+          return shown(out, "Finished");
         },
       },
       {

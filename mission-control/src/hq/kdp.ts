@@ -286,3 +286,56 @@ export function parseListing(json: Record<string, unknown>): Listing | { error: 
     at: Date.now(),
   };
 }
+
+// --- The Kindle / ebook cover (1600 x 2560 px, KDP's recommended size) ------------------
+
+export const EBOOK_COVER = { width: 1600, height: 2560 };
+
+/** Words in lines of at most `max` characters (a long word gets a line of its own). */
+export function wrapWords(text: string, max: number): string[] {
+  const lines: string[] = [];
+  let line = "";
+  for (const w of text.split(/\s+/).filter(Boolean)) {
+    if (line && (line + " " + w).length > max) {
+      lines.push(line);
+      line = w;
+    } else line = line ? `${line} ${w}` : w;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+/**
+ * The ebook cover as a self-contained SVG (rendered by the studio's Inkscape): the cover
+ * picture filling the frame with the title and author over it, the picture as it is when it's
+ * a finished cover, or a typographic cover in the book's colours when there's no picture.
+ */
+export function ebookCoverSvg(c: CoverInput & { serif?: boolean }): string {
+  const { width: W, height: H } = EBOOK_COVER;
+  const p = c.palette ?? paletteFor(c.title);
+  const font = c.serif ? "'DejaVu Serif', Georgia, serif" : "Inter, 'DejaVu Sans', sans-serif";
+  const size = c.title.length > 40 ? 120 : c.title.length > 22 ? 150 : 190;
+  const lines = wrapWords(c.title, Math.max(8, Math.floor((W * 0.84) / (size * 0.56)))).slice(0, 5);
+  const text = (y: number, fill: string, shadow: boolean) =>
+    lines.map((l, i) => `<text x="${W / 2}" y="${y + i * size * 1.08}" text-anchor="middle" font-family="${font}" font-size="${size}" font-weight="700" fill="${fill}"${shadow ? ' filter="url(#sh)"' : ""}>${xmlEsc(l)}</text>`).join("");
+  const sub = (y: number, fill: string, shadow: boolean) =>
+    c.subtitle ? `<text x="${W / 2}" y="${y}" text-anchor="middle" font-family="${font}" font-size="64" font-style="italic" fill="${fill}"${shadow ? ' filter="url(#sh)"' : ""}>${xmlEsc(c.subtitle.slice(0, 80))}</text>` : "";
+  const author = (fill: string, shadow: boolean) =>
+    `<text x="${W / 2}" y="${H - 170}" text-anchor="middle" font-family="${font}" font-size="84" letter-spacing="6" fill="${fill}"${shadow ? ' filter="url(#sh)"' : ""}>${xmlEsc(c.author.toUpperCase())}</text>`;
+  const defs =
+    `<defs><filter id="sh" x="-10%" y="-20%" width="120%" height="140%"><feGaussianBlur in="SourceAlpha" stdDeviation="8"/><feOffset dy="4"/><feComponentTransfer><feFuncA type="linear" slope="0.75"/></feComponentTransfer><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>` +
+    `<linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0.6"/><stop offset="0.35" stop-color="#000" stop-opacity="0"/><stop offset="0.7" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.65"/></linearGradient></defs>`;
+  const open = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${defs}<rect width="${W}" height="${H}" fill="${p.bg}"/>`;
+  if (c.image) {
+    const pic = `<image x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice" xlink:href="${xmlEsc(c.image)}"/>`;
+    if (c.finished) return `${open}${pic}</svg>`;
+    // Over a picture the words are white with a shadow, whatever the book's colours (they're for the plain parts)
+    return `${open}${pic}<rect width="${W}" height="${H}" fill="url(#fade)"/>${text(330, "#ffffff", true)}${sub(330 + lines.length * size * 1.08 + 30, "#ffffff", true)}${author("#ffffff", true)}</svg>`;
+  }
+  const top = Math.round(H * 0.36 - (lines.length * size * 1.08) / 2);
+  return (
+    `${open}<rect x="${W * 0.12}" y="${top - size - 40}" width="${W * 0.76}" height="10" fill="${p.accent}"/>` +
+    `${text(top, p.fg, false)}${sub(top + lines.length * size * 1.08 + 20, p.accent, false)}` +
+    `<rect x="${W * 0.12}" y="${top + lines.length * size * 1.08 + (c.subtitle ? 110 : 30)}" width="${W * 0.76}" height="10" fill="${p.accent}"/>${author(p.fg, false)}</svg>`
+  );
+}

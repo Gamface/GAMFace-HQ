@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cleanPalette, coverHtml, coverSpec, frontDpi, imageSize } from "../src/hq/kdp";
+import { cleanPalette, coverHtml, coverSpec, ebookCoverSvg, frontDpi, imageSize, wrapWords } from "../src/hq/kdp";
 import { newBook, editBook } from "../src/hq/books";
 
 const png = (w: number, h: number) => {
@@ -47,4 +47,25 @@ test("a finished cover is printed as it is; colours reach the back and spine", (
   const done = coverHtml(spec, { ...base, finished: true });
   assert.doesNotMatch(done.split('class="front"')[1].split("</div>")[0], /Night Shift|A\. Writer/, "no title over a finished cover");
   assert.match(done, /#101820/);
+});
+
+test("the ebook cover: 1600x2560, title over the picture, nothing over a finished cover, colours on a typographic one", async () => {
+
+  assert.deepEqual(wrapWords("The Long Night of the Harbour Lights", 14), ["The Long Night", "of the Harbour", "Lights"]);
+  const base = { title: "Night Shift", author: "A. Writer", blurb: "", palette: { bg: "#101820", fg: "#ffffff", accent: "#f2aa4c" } };
+  const pic = ebookCoverSvg({ ...base, image: "data:image/png;base64,AAAA" });
+  assert.match(pic, /width="1600" height="2560"/);
+  assert.match(pic, /preserveAspectRatio="xMidYMid slice"/);
+  assert.match(pic, />Night Shift</);
+  assert.match(pic, />A\. WRITER</);
+  const done = ebookCoverSvg({ ...base, image: "data:image/png;base64,AAAA", finished: true });
+  assert.doesNotMatch(done, /Night Shift|WRITER/);
+  const plain = ebookCoverSvg({ ...base, subtitle: "A Story" });
+  assert.match(plain, /fill="#101820"/);
+  assert.match(plain, /fill="#f2aa4c"/);
+  assert.doesNotMatch(plain, /<image/);
+  const esc = ebookCoverSvg({ ...base, title: "Rock & <Roll>" });
+  assert.match(esc, /Rock &amp;/);
+  assert.match(esc, /&lt;Roll&gt;/);
+  assert.doesNotMatch(esc, /<Roll>/);
 });

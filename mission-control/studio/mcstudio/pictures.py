@@ -28,7 +28,7 @@ EXTS = {".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".bmp", ".gif"}
 # What convert() can write
 FORMATS = {"png": "PNG", "jpg": "JPEG", "webp": "WEBP", "tiff": "TIFF", "pdf": "PDF"}
 MAX_PIXELS = 80_000_000  # about 9000 x 9000; refuses decompression bombs
-MAX_SVG = 2_000_000
+MAX_SVG = 40_000_000  # an SVG may embed its pictures (an ebook cover does)
 
 
 class PictureError(ValueError):
@@ -458,3 +458,82 @@ def trash(rel_path: str, data: Path | None = None) -> str:
     if folder.parent.parent == root / "outputs" and not any(folder.iterdir()):
         folder.rmdir()
     return str(dst.relative_to(root))
+
+
+# --- finishing (what ods-Jarvis did with GIMP) ----------------------------------------
+
+FINISH_OPS = ("auto", "brightness", "contrast", "saturation", "warmth", "sharpen", "vignette", "grain")
+
+
+def finish(picture: Path, ops: dict, box: list | None = None, data: Path | None = None) -> dict:
+    """Finishing touches, on the whole picture or only inside a soft-edged box:
+    auto (auto contrast), brightness / contrast / saturation (1.0 = as is, 0.5-2.0),
+    warmth (-1 cool ... +1 warm), sharpen (0-3), vignette (0-1), grain (0-1)."""
+    Image = _image()
+    from PIL import ImageEnhance, ImageFilter, ImageOps
+
+    unknown = [k for k in ops if k not in FINISH_OPS]
+    if unknown:
+        raise PictureError(f"Unknown finishing step {unknown[0]} (use {', '.join(FINISH_OPS)})")
+    if not ops:
+        raise PictureError("Say what to change (brightness, contrast, saturation, warmth, sharpen, vignette, grain, auto)")
+    orig = open_image(picture)
+    alpha = orig.getchannel("A") if orig.mode in ("RGBA", "LA") else None
+    im = orig.convert("RGB")
+    num = lambda k, lo, hi, d: max(lo, min(hi, float(ops.get(k, d))))  # noqa: E731
+    if ops.get("auto"):
+        im = ImageOps.autocontrast(im, cutoff=1)
+    for key, enh in (("brightness", ImageEnhance.Brightness), ("contrast", ImageEnhance.Contrast), ("saturation", ImageEnhance.Color)):
+        if key in ops:
+            im = enh(im).enhance(num(key, 0.3, 2.5, 1.0))
+    if "warmth" in ops:
+        w = num("warmth", -1, 1, 0)
+        r, g, b = im.split()
+        r = r.point(lambda v: max(0, min(255, round(v * (1 + 0.12 * w)))))
+        b = b.point(lambda v: max(0, min(255, round(v * (1 - 0.12 * w)))))
+        im = Image.merge("RGB", (r, g, b))
+    if "sharpen" in ops and num("sharpen", 0, 3, 0) > 0:
+        im = im.filter(ImageFilter.UnsharpMask(radius=2, percent=int(80 * num("sharpen", 0, 3, 0)), threshold=2))
+    if "grain" in ops and num("grain", 0, 1, 0) > 0:
+        noise = Image.effect_noise(im.size, 40 * num("grain", 0, 1, 0)).convert("RGB")
+        im = Image.blend(im, ImageChops_overlay(im, noise), 0.25 * num("grain", 0, 1, 0) + 0.05)
+    if "vignette" in ops and num("vignette", 0, 1, 0) > 0:
+        w, h = im.size
+        m = Image.radial_gradient("L").resize((w, h))  # 0 in the middle, 255 at the corners
+        m = m.point(lambda v: round(v * num("vignette", 0, 1, 0)))
+        im = Image.composite(Image.new("RGB", im.size, (0, 0, 0)), im, m.filter(ImageFilter.GaussianBlur(max(w, h) // 40)))
+    if box:
+        soft = mask_for(orig.size, [box], feather=max(4, min(orig.size) // 80))
+        out = orig.convert("RGB").copy()
+        out.paste(im, (0, 0), soft)
+        im = out
+    if alpha is not None:
+        im = im.convert("RGBA")
+        im.putalpha(alpha)
+    d = out_dir(f"{picture.stem}-finished", data)
+    dst = d / f"{slug(picture.stem)}-finished{'.png' if alpha is not None or picture.suffix.lower() == '.png' else '.jpg'}"
+    im.save(dst, **({"quality": 94} if dst.suffix == ".jpg" else {}))
+    return result(dst, data)
+
+
+def ImageChops_overlay(a, b):
+    from PIL import ImageChops
+
+    return ImageChops.overlay(a, b)
+
+
+def palette(picture: Path) -> dict:
+    """Three colours for a book cover that suits the picture: the most common one (background),
+    the most common one clearly different from it (accent), and a readable text colour."""
+    im = _flatten(open_image(picture))
+    im.thumbnail((96, 144))
+    q = im.quantize(colors=12, method=2).convert("RGB")
+    counts = sorted(q.getcolors(96 * 144) or [], reverse=True)
+    if not counts:
+        raise PictureError("Couldn't read the picture's colours")
+    light = lambda c: 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]  # noqa: E731
+    bg = counts[0][1]
+    accent = next((c for _, c in counts[1:] if abs(light(c) - light(bg)) > 60 or sum((x - y) ** 2 for x, y in zip(c, bg)) ** 0.5 > 120), None)
+    accent = accent or ((40, 40, 40) if light(bg) > 128 else (230, 200, 120))
+    hexc = lambda c: "#%02x%02x%02x" % tuple(int(x) for x in c[:3])  # noqa: E731
+    return {"bg": hexc(bg), "accent": hexc(accent), "fg": "#1a1a1a" if light(bg) > 140 else "#ffffff"}

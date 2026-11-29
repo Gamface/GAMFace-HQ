@@ -187,8 +187,9 @@ export async function routeTask(chat: JsonChat, model: string, prompt: string): 
           (toolsSummary ? "Pick tools when one of its installed tools clearly answers the request. " : "") +
           (installedTools.has("studio.add_vocals")
             ? "Anything about the music studio (finding or adding a track or audio file, writing lyrics for a song, adding vocals or lyrics to a track, making a song) " +
-              "or about changing an existing picture (text or a title on artwork, upscaling, removing or repainting part of it, combining pictures, converting, an SVG design) goes to tools. "
+              "or about changing an existing picture (text or a title on artwork, upscaling, removing or repainting part of it, finishing touches like contrast, colour, sharpen or a vignette, combining pictures, converting, an SVG design) goes to tools. "
             : "") +
+          (installedTools.has("books.set_cover") ? "Setting a book's cover colours or making its ebook (Kindle) cover goes to tools. " : "") +
           'Reply with JSON only: {"agent": "<key>", "reason": "<a few words>"}',
       },
       { role: "user", content: prompt.slice(0, 2000) },

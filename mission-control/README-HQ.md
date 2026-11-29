@@ -265,6 +265,7 @@ file in `data/studio/outputs/pictures`; originals are never changed.
 
 | Tool | What it does | Runs on |
 |---|---|---|
+| **Finish** | Auto contrast, brightness, contrast, colour, warmth, sharpen, vignette, film grain; whole picture or the first box drawn | CPU |
 | **Text on it** | Real, sharp titles and credits on artwork (Inkscape, Inter), 7 positions, any colour | CPU |
 | **Upscale 4×** | Real-ESRGAN, e.g. so a cover reaches 300 dpi | Graphics card (ComfyUI) |
 | **Repaint part** | Drag boxes on the picture (Shift+drag for parts to keep) and describe what goes there; only the boxes change | Graphics card (ComfyUI, Z-Image) |
@@ -476,6 +477,10 @@ Under **Start from my own content** (or **Your content** on a book's page), add:
     finished cover with its own lettering: it's printed as it is, with nothing on top.
   - **Cover colours** (background, accent, text) set the back, spine and title band. Pick them,
     press **Match the cover picture**, or leave them to be chosen from the title.
+  - **Ebook cover (1600×2560)** in the Download box makes the Kindle / ebook-store cover as a
+    JPEG: your cover picture with the title and author over it (as it is, for a finished cover),
+    or a typographic cover in the cover colours. Jarvis can make it too, and set or match the
+    cover colours (`books.set_cover`, `books.make_ebook_cover`).
   - The notes say when the cover picture is **under 300 dpi** in print and what size KDP
     wants. **Upscale cover 4×** fixes that on the graphics card (Real-ESRGAN in ComfyUI, see
     *Studio → Pictures*) and saves the result as the cover.

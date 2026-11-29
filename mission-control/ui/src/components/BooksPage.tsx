@@ -57,6 +57,42 @@ function Progress({ value, max }: { value: number; max: number }) {
   );
 }
 
+// --- The Kindle / ebook cover (1600 x 2560) ------------------------------------------------
+
+function EbookCover({ book }: { book: Book }) {
+  const [st, setSt] = useState<{ busy: boolean; url?: string; notes?: string[]; error?: string }>({ busy: false });
+  const make = async () => {
+    setSt({ busy: true });
+    try {
+      const out = await send<{ name: string; notes: string[] }>("POST", `/api/books/${book.id}/ebook-cover`);
+      setSt({ busy: false, url: fileUrl(out.name, true), notes: out.notes });
+    } catch (e) {
+      setSt({ busy: false, error: errText(e) });
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2 pt-1">
+      <button disabled={st.busy} onClick={() => void make()} className={quiet} title="1600×2560 JPEG for Kindle and other ebook stores, in the cover colours">
+        {st.busy ? "Making the ebook cover…" : "Ebook cover (1600×2560)"}
+      </button>
+      {st.url && (
+        <>
+          <img src={st.url.replace("?download=1", "")} alt="Ebook cover" className="h-24 rounded border border-slate-700" />
+          <a href={st.url} className="text-xs text-cyan-400 hover:text-cyan-300">
+            Download JPEG
+          </a>
+        </>
+      )}
+      {st.notes?.map((n) => (
+        <p key={n} className="w-full text-[11px] text-amber-300">
+          {n}
+        </p>
+      ))}
+      {st.error && <p className="w-full text-xs text-rose-300">{st.error}</p>}
+    </div>
+  );
+}
+
 // --- Cover colours, a finished cover, upscaling -------------------------------------------
 
 /** The three most common colours of the cover picture (dark first), from the browser's canvas. */
@@ -875,6 +911,7 @@ function BookView({ id, meta, onGone, onChanged }: { id: string; meta: ListReply
             )}
           </div>
           {pdf.error && <p className="text-xs text-rose-300">{pdf.error}</p>}
+          <EbookCover book={book} />
           {book.stage !== "done" && <p className="text-[11px] text-slate-500">Downloads include what's done so far.</p>}
         </section>
       )}

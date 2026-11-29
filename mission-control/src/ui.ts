@@ -55,7 +55,7 @@ import { closeRound, historyMessages } from "./hq/thread";
 import { FILE_ID, Files, buildReport, fileType, pdfInstructions, printPdf, wantsPdf } from "./hq/pdf";
 import { BookStore, TRIMS, addSource, bookDetail, bookEpub, bookFileName, bookHtml, bookMarkdown, bookSummary, describeStep, editBook, failed, hasContent, newBook, nextStep, removeSource, rewriteChapter, runStep, settle, trimOf } from "./hq/books";
 import type { Book, BookModel, BookStep, ImageLoader, Trim } from "./hq/books";
-import { MIN_PAGES, MAX_PAGES, coverHtml, coverSpec, frontDpi, gutterFor, imageSize } from "./hq/kdp";
+import { EBOOK_COVER, MIN_PAGES, MAX_PAGES, cleanPalette, coverHtml, coverSpec, ebookCoverSvg, frontDpi, gutterFor, imageSize } from "./hq/kdp";
 import type { Paper } from "./hq/kdp";
 import { docxToText, fetchSource } from "./hq/sources";
 import { COMPETITION_CHECKS, ResearchStore, competitionOf, conceptsPrompt, etsyKeyHeader, isBlockedPage, mineEtsy, mineKeywords, newResearch, parseConcepts, parseResults, renderPage, scoreKeywords, searchUrl } from "./hq/research";
@@ -74,7 +74,7 @@ import { HistoryIndex, SKILL_DRAFT_SYSTEM, Skills, skillDraftPrompt } from "./hq
 import type { Skill } from "./hq/skills";
 import { VIDEO_MAX_SECONDS, VideoClient, extractScene, videoInstructions, wantsVertical, wantsVideo } from "./hq/video";
 import type { SceneSpec } from "./hq/video";
-import { ToolsClient, isDestructive, refuseFromHost, toolsFor, type ToolMedia } from "./hq/tools";
+import { ToolsClient, isDestructive, refuseFromHost, toolsFor, type LocalToolServer, type ToolMedia } from "./hq/tools";
 import { KNOWN_VOICES, VoiceClient, extractNarration, sceneVoice, wantsCaptions, wantsOwnAudio, wantsVoice } from "./hq/voice";
 import type { Word } from "./hq/voice";
 import { AssetInputSchema, AssetPatchSchema, AssetUploadSchema, Assets, SYSTEM_FONTS, assetBlock, publicName } from "./hq/assets";
@@ -190,10 +190,11 @@ const voice = VOICE_URL ? new VoiceClient(VOICE_URL.replace(/\/+$/, "")) : null;
 // Tools (MCP servers) for the agents: the tools service (tools/, docker-compose.yml)
 const TOOLS_URL = process.env.TOOLS_URL || "";
 // The music studio's own tools for Jarvis (find and add tracks, lyrics, vocals, songs) run here
-const tools =
-  TOOLS_URL || STUDIO_URL
-    ? new ToolsClient(TOOLS_URL.replace(/\/+$/, ""), STUDIO_URL ? [studioTools({ studio: studioFetch, chat: roleJson("planner"), cardFile: (name) => files.read(name), look: lookAtPicture })] : [])
-    : null;
+// Jarvis's book tools (cover colours, the ebook cover) run here too
+const tools = new ToolsClient(TOOLS_URL.replace(/\/+$/, ""), [
+  ...(STUDIO_URL ? [studioTools({ studio: studioFetch, chat: roleJson("planner"), cardFile: (name) => files.read(name), look: lookAtPicture })] : []),
+  booksTools(),
+]);
 // Logos, pictures, clips, music and fonts the Coder may use, and the brand
 const assets = new Assets(DATA_DIR);
 const docCache = new DocCache(path.join(DATA_DIR, "uploads"));
@@ -2848,6 +2849,129 @@ app.post("/api/books/:id/kdp", requireToken, async (req, res) => {
 });
 
 /**
+ * The Kindle / ebook cover: 1600 x 2560 JPEG (KDP's recommended size), from the cover picture
+ * (or a picture book's first page) with the title and author over it, the picture as it is when
+ * it's a finished cover, or a typographic cover in the book's colours. Rendered by the studio.
+ */
+async function makeEbookCover(b: Book): Promise<{ name: string; url: string; notes: string[]; preview?: string }> {
+  if (!STUDIO_URL) throw new Error("Ebook covers are rendered by the studio (STUDIO_URL); start it with docker compose");
+  const front = bookCover(b);
+  const firstPicture = b.kind === "picture" ? b.chapters.find((c) => c.image)?.image : undefined;
+  const picBuf = front?.data ?? (firstPicture ? files.read(firstPicture) : null);
+  const image = front ? `data:${front.mime};base64,${front.data.toString("base64")}` : firstPicture ? (bookImageUri(firstPicture) ?? undefined) : undefined;
+  const svg = ebookCoverSvg({ title: b.title || "Untitled", subtitle: b.subtitle, author: b.author, blurb: "", image, palette: b.coverColors, finished: Boolean(front && b.coverHasText), serif: b.kind === "novel" || b.kind === "ebook" });
+  const png = (await studioFetch("/pictures/svg", { method: "POST", body: { svg, title: `${b.title || "book"}-ebook-cover` } })) as { file: string };
+  const jpg = (await studioFetch("/pictures/convert", { method: "POST", body: { picture: png.file, to: "jpg" } })) as { file: string; preview?: string };
+  const r = await fetch(`${STUDIO_URL}/files/${jpg.file.split("/").map(encodeURIComponent).join("/")}`, { signal: AbortSignal.timeout(60_000) });
+  if (!r.ok) throw new Error(`The studio said ${r.status} for the ebook cover`);
+  const saved = files.save(`${b.title || "book"}-ebook-cover`, Buffer.from(await r.arrayBuffer()), "jpg");
+  const notes: string[] = [];
+  const size = picBuf ? imageSize(picBuf) : null;
+  if (size && (size[0] < EBOOK_COVER.width * 0.75 || size[1] < EBOOK_COVER.height * 0.75))
+    notes.push(`The cover picture is only ${size[0]}×${size[1]}, so it's stretched to ${EBOOK_COVER.width}×${EBOOK_COVER.height}: “Upscale cover 4×” first for a sharper ebook cover.`);
+  if (!image) notes.push("No cover picture: this is a typographic cover in the book's colours.");
+  hive.log("writer", "book", `ebook cover for “${b.title || "Untitled"}”`);
+  return { name: saved.name, url: `/api/files/${saved.name}`, notes, preview: jpg.preview };
+}
+
+app.post("/api/books/:id/ebook-cover", requireToken, async (req, res) => {
+  const b = bookOr404(req, res);
+  if (!b) return;
+  try {
+    const { preview: _p, ...out } = await makeEbookCover(b);
+    res.json(out);
+  } catch (e) {
+    res.status(502).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+/** Jarvis's book tools: list books, set or match cover colours, make the ebook cover. */
+function booksTools(): LocalToolServer {
+  const pick = (ref: unknown): Book => {
+    const want = String(ref ?? "").trim().toLowerCase();
+    const all = books.list();
+    if (!want) throw new Error(`Say which book. Books: ${all.map((b) => `"${b.title || "Untitled"}"`).join(", ") || "none yet"}`);
+    const hit = all.find((b) => b.id === want) ?? all.find((b) => (b.title || "").toLowerCase() === want) ?? all.filter((b) => (b.title || "").toLowerCase().includes(want));
+    if (Array.isArray(hit)) {
+      if (hit.length === 1) return hit[0];
+      throw new Error(hit.length ? `More than one book matches "${ref}": ${hit.map((b) => `"${b.title}"`).join(", ")}` : `No book called "${ref}". Books: ${all.map((b) => `"${b.title || "Untitled"}"`).join(", ")}`);
+    }
+    return hit;
+  };
+  const colors = (b: Book) => (b.coverColors ? `background ${b.coverColors.bg}, accent ${b.coverColors.accent}, text ${b.coverColors.fg}` : "picked from the title");
+  return {
+    name: "books",
+    description: "The Books page's books: list them, set a book's cover colours (or match them to its cover picture), say its cover already has its title, make its Kindle ebook cover",
+    notes: "Cover colours are [background, accent, text] as #rrggbb; they colour the paperback's back, spine and title band and the typographic ebook cover. match_picture picks them from the cover picture.",
+    timeoutMs: 180_000,
+    tools: [
+      {
+        name: "list_books",
+        description: "The books: title, id, kind, stage, whether they have a cover picture, and their cover colours",
+        inputSchema: { type: "object", properties: {} },
+        readOnly: true,
+        run: async () => {
+          const all = books.list();
+          return { text: all.length ? all.map((b) => `- "${b.title || "Untitled"}" (id ${b.id}): ${b.kind}, ${b.stage}, ${b.cover ? `cover picture${b.coverHasText ? " with its own title" : ""}` : "no cover picture"}, colours ${colors(b)}`).join("\n") : "No books yet." };
+        },
+      },
+      {
+        name: "set_cover",
+        description: "Sets a book's cover colours ([background, accent, text] as #rrggbb, [] for the title's colours), matches them to its cover picture, and/or says the cover picture already has its title",
+        inputSchema: {
+          type: "object",
+          properties: {
+            book: { type: "string", description: "title or id" },
+            colors: { type: "array", items: { type: "string" }, description: "[background, accent, text], e.g. [\"#101820\", \"#f2aa4c\", \"#ffffff\"]" },
+            match_picture: { type: "boolean", description: "pick the colours from the cover picture" },
+            has_text: { type: "boolean", description: "the cover picture is a finished cover with its own title and author" },
+          },
+          required: ["book"],
+        },
+        readOnly: false,
+        annotations: { destructiveHint: false },
+        run: async (a) => {
+          const b = pick(a.book);
+          const patch: Record<string, unknown> = {};
+          if (a.match_picture === true) {
+            const front = bookCover(b);
+            if (!front) throw new Error(`"${b.title}" has no cover picture to match`);
+            if (!STUDIO_URL) throw new Error("Matching colours needs the studio (STUDIO_URL)");
+            const added = (await studioFetch("/pictures", { method: "POST", body: { filename: `${b.title || "cover"}-cover.${front.mime.split("/")[1].replace("jpeg", "jpg")}`, data: front.data.toString("base64") } })) as { path: string };
+            const pal = (await studioFetch("/pictures/palette", { method: "POST", body: { picture: added.path } })) as { bg: string; accent: string; fg: string };
+            patch.coverColors = [pal.bg, pal.accent, pal.fg];
+          } else if (a.colors !== undefined) {
+            if (cleanPalette(a.colors) === "invalid") throw new Error("Cover colours are three #rrggbb colours: background, accent, text");
+            patch.coverColors = a.colors;
+          }
+          if (typeof a.has_text === "boolean") patch.coverHasText = a.has_text;
+          if (!Object.keys(patch).length) throw new Error("Give colors, match_picture or has_text");
+          const err = editBook(b, patch);
+          if (err) throw new Error(err);
+          books.save(b);
+          hive.log("writer", "book", `cover settings for “${b.title || "Untitled"}”: ${colors(b)}${typeof a.has_text === "boolean" ? `, cover ${a.has_text ? "has" : "doesn't have"} its own title` : ""}`);
+          return { text: `"${b.title}": cover colours ${colors(b)}${b.coverHasText ? "; the cover picture is printed as it is" : ""}. They apply the next time the KDP files or the ebook cover are made.` };
+        },
+      },
+      {
+        name: "make_ebook_cover",
+        description: "Makes a book's Kindle / ebook cover: a 1600x2560 JPEG from its cover picture (title and author over it), or a typographic cover in its colours",
+        inputSchema: { type: "object", properties: { book: { type: "string", description: "title or id" } }, required: ["book"] },
+        readOnly: true,
+        run: async (a) => {
+          const b = pick(a.book);
+          const out = await makeEbookCover(b);
+          return {
+            text: `Made the ebook cover for "${b.title}": ${out.name} (1600×2560), saved with the other files.${out.notes.length ? " " + out.notes.join(" ") : ""}`,
+            ...(out.preview ? { media: [{ mimeType: "image/jpeg" as const, data: out.preview }] } : {}),
+          };
+        },
+      },
+    ],
+  };
+}
+
+/**
  * The cover picture 4x larger (Real-ESRGAN in ComfyUI, through the studio), so it reaches
  * 300 dpi in print. The result is sized to what the largest trim needs and saved as the cover.
  */
@@ -2890,7 +3014,7 @@ app.post("/api/books/:id/cover/upscale", requireToken, async (req, res) => {
 // Reading is open like the rest of the API; changes need the token.
 const STUDIO_ROUTES: { method: string; path: RegExp }[] = [
   { method: "GET", path: /^\/(health|songs|jobs|outputs|media|import|pictures|shared|pictures\/thumb)$/ },
-  { method: "POST", path: /^\/(media|songs\/import|pictures|pictures\/(import|text|svg|preview|composite|convert))$/ },
+  { method: "POST", path: /^\/(media|songs\/import|pictures|pictures\/(import|text|svg|preview|composite|convert|finish|palette))$/ },
   { method: "DELETE", path: /^\/(outputs|pictures)\/[A-Za-z0-9._/%-]+$/ },
   { method: "GET", path: /^\/(songs|jobs)\/[a-f0-9]{12}$/ },
   { method: "GET", path: /^\/files\/[A-Za-z0-9._/-]+$/ },

@@ -15,7 +15,7 @@ interface Pic {
   at: number;
 }
 type Box = [number, number, number, number];
-type Tool = "text" | "upscale" | "edit" | "convert" | "svg";
+type Tool = "text" | "finish" | "upscale" | "edit" | "convert" | "svg";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^\d+ /, "").replace(/^\{"error":"(.*)"\}$/, "$1");
 const input = "w-full bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-cyan-500";
@@ -77,6 +77,7 @@ export default function PictureStudio({ comfy, upscaleReady, folders, onJob }: {
   const [found, setFound] = useState<{ folder: string; path: string; sizeMB: number }[] | null>(null);
   const [text, setText] = useState({ title: "", subtitle: "", position: "bottom", color: "#ffffff" });
   const [edit, setEdit] = useState({ prompt: "", strength: 0.9 });
+  const [fin, setFin] = useState({ auto: false, brightness: 1, contrast: 1, saturation: 1, warmth: 0, sharpen: 0, vignette: 0, grain: 0 });
   const [boxes, setBoxes] = useState<Box[]>([]);
   const [keep, setKeep] = useState<Box[]>([]);
   const [svg, setSvg] = useState('<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720">\n  <rect width="1280" height="720" fill="#101820"/>\n  <text x="640" y="380" text-anchor="middle" font-family="Inter" font-size="96" font-weight="800" fill="#f2aa4c">ALL BLACKS</text>\n</svg>');
@@ -210,6 +211,7 @@ export default function PictureStudio({ comfy, upscaleReady, folders, onJob }: {
             {(
               [
                 ["text", "Text on it"],
+                ["finish", "Finish"],
                 ["upscale", "Upscale 4×"],
                 ["edit", "Repaint part"],
                 ["convert", "Convert"],
@@ -236,6 +238,44 @@ export default function PictureStudio({ comfy, upscaleReady, folders, onJob }: {
               </div>
               <button disabled={busy || !text.title.trim()} onClick={() => void run(() => send("POST", "/api/studio/pictures/text", { picture: pic.path, ...text }))} className={primary}>
                 Put the text on
+              </button>
+            </div>
+          )}
+          {tool === "finish" && (
+            <div className="space-y-2">
+              <div className="grid sm:grid-cols-2 gap-x-4 gap-y-1">
+                {(
+                  [
+                    ["brightness", "Brightness", 0.5, 1.8, 0.05],
+                    ["contrast", "Contrast", 0.5, 1.8, 0.05],
+                    ["saturation", "Colour", 0, 2, 0.05],
+                    ["warmth", "Warmth", -1, 1, 0.1],
+                    ["sharpen", "Sharpen", 0, 3, 0.25],
+                    ["vignette", "Vignette", 0, 1, 0.05],
+                    ["grain", "Film grain", 0, 1, 0.05],
+                  ] as const
+                ).map(([k, label, min, max, step]) => (
+                  <label key={k} className="text-xs text-slate-400">
+                    {label}: {fin[k]}
+                    <input type="range" min={min} max={max} step={step} value={fin[k]} onChange={(e) => setFin({ ...fin, [k]: Number(e.target.value) })} className="w-full" />
+                  </label>
+                ))}
+                <label className="flex items-center gap-2 text-xs text-slate-300">
+                  <input type="checkbox" checked={fin.auto} onChange={(e) => setFin({ ...fin, auto: e.target.checked })} />
+                  Auto contrast
+                </label>
+              </div>
+              <p className="text-[11px] text-slate-500">Optional: switch to Repaint part to draw a box, then come back: finishing then only changes inside the first box.</p>
+              <button
+                disabled={busy}
+                onClick={() => {
+                  const ops = Object.fromEntries(Object.entries(fin).filter(([k, v]) => (k === "auto" ? v : v !== (["warmth", "sharpen", "vignette", "grain"].includes(k) ? 0 : 1))));
+                  if (!Object.keys(ops).length) return setMsg("Move a slider first");
+                  void run(() => send("POST", "/api/studio/pictures/finish", { picture: pic.path, ops, ...(boxes[0] ? { box: boxes[0] } : {}) }));
+                }}
+                className={primary}
+              >
+                Apply
               </button>
             </div>
           )}
