@@ -329,6 +329,26 @@ API (through the harness): `GET /api/studio/health|songs|jobs|outputs`, `GET /ap
 `DELETE /api/studio/outputs/<path>` (to the trash),
 `POST /api/studio/jobs/:id/cancel`, `GET /api/studio/files/<path>` (`?download=1`).
 
+## Codex: coding jobs on your ChatGPT subscription
+
+The **`codex` container** runs OpenAI's Codex CLI, signed in with your ChatGPT account, so
+coding jobs use your ChatGPT plan's Codex allowance instead of API credits. It works only in
+the project folders in **`~/code`** (`CODE_DIR`); nothing else of yours is mounted in it.
+
+1. `mkdir -p ~/code` and put (or `git clone`) your projects there, one folder each.
+2. `docker compose up -d --build codex`
+3. Sign in once: `docker compose exec -it codex codex login --device-auth`. It prints a code
+   and a link; open the link, sign in to ChatGPT and enter the code. The login stays in the
+   `codex_home` volume.
+
+Then ask Jarvis for coding work in a project, e.g. *"in my-app, add a dark mode toggle and make
+the tests pass"*. He uses `codex.run` (it asks you first, every time, since Codex edits files
+and runs commands), waits up to 10 minutes and reports Codex's answer and the files it changed
+(`git status`). Longer jobs keep running; `codex.job_status` checks them. Use git in your
+projects so you can review or undo what Codex changed. If jobs fail with sandbox errors, set
+`CODEX_SANDBOX=danger-full-access` in `.env`: the container itself, with only `~/code` in it, is
+then the boundary. Tests: `docker compose run --rm codex node --test test.mjs`.
+
 ## Books: novels, ebooks, picture books and puzzle books
 
 The **Books** page (book icon) makes whole books: novels, nonfiction ebooks, children's

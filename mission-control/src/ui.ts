@@ -190,8 +190,11 @@ const voice = VOICE_URL ? new VoiceClient(VOICE_URL.replace(/\/+$/, "")) : null;
 // Tools (MCP servers) for the agents: the tools service (tools/, docker-compose.yml)
 const TOOLS_URL = process.env.TOOLS_URL || "";
 // The music studio's own tools for Jarvis (find and add tracks, lyrics, vocals, songs) run here
+// Coding jobs on your ChatGPT subscription: the Codex worker (codex/, docker-compose.yml)
+const CODEX_URL = (process.env.CODEX_URL || "").replace(/\/+$/, "");
 // Jarvis's book tools (cover colours, the ebook cover) run here too
 const tools = new ToolsClient(TOOLS_URL.replace(/\/+$/, ""), [
+  ...(CODEX_URL ? [codexTools()] : []),
   ...(STUDIO_URL ? [studioTools({ studio: studioFetch, chat: roleJson("planner"), cardFile: (name) => files.read(name), look: lookAtPicture })] : []),
   booksTools(),
 ]);
@@ -2884,6 +2887,94 @@ app.post("/api/books/:id/ebook-cover", requireToken, async (req, res) => {
     res.status(502).json({ error: e instanceof Error ? e.message : String(e) });
   }
 });
+
+/** The Codex worker: coding jobs in ~/code, signed in with your ChatGPT account. */
+async function codexFetch(sub: string, init: { method?: string; body?: unknown } = {}): Promise<unknown> {
+  let r: globalThis.Response;
+  try {
+    r = await fetch(`${CODEX_URL}${sub}`, {
+      method: init.method ?? "GET",
+      headers: { "Content-Type": "application/json" },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch (e) {
+    throw new Error(`The Codex worker isn't answering (docker compose up -d codex): ${e instanceof Error ? e.message : String(e)}`);
+  }
+  const data = (await r.json().catch(() => ({}))) as { error?: string };
+  if (!r.ok) throw new Error(data.error ?? `The Codex worker said ${r.status}`);
+  return data;
+}
+
+function codexTools(): LocalToolServer {
+  type Job = { id: string; project: string; status: string; result?: string; error?: string; log?: string[]; changed?: string[] | null };
+  const report = (j: Job) =>
+    `Codex job ${j.id} in ${j.project}: ${j.status}.` +
+    (j.result ? `\n\nCodex says:\n${j.result.slice(0, 3000)}` : "") +
+    (j.error ? `\n\nError: ${j.error}` : "") +
+    (j.changed?.length ? `\n\nChanged files (git status):\n${j.changed.slice(0, 40).join("\n")}` : j.changed ? "\n\nNo files changed." : "") +
+    (j.log?.length ? `\n\nLast steps:\n${j.log.slice(-8).join("\n")}` : "");
+  return {
+    name: "codex",
+    description: "OpenAI Codex on the user's ChatGPT subscription: coding jobs (write, fix, refactor, test code) inside a project folder in ~/code. It edits files and runs commands there by itself",
+    notes:
+      "Give codex.run the project folder name (codex.projects lists them) and a complete, specific task: what to build or fix, the files involved, and how to check it (tests to run). " +
+      "Jobs take minutes; codex.run waits up to 10 and otherwise returns the job id for codex.job_status. Tell the user which files changed.",
+    timeoutMs: 11 * 60_000,
+    tools: [
+      {
+        name: "projects",
+        description: "The project folders in ~/code, and whether Codex is signed in",
+        inputSchema: { type: "object", properties: {} },
+        readOnly: true,
+        run: async () => {
+          const h = (await codexFetch("/health")) as { loggedIn: boolean; projects: string[]; version?: string };
+          return {
+            text: `${h.loggedIn ? "Codex is signed in" : "Codex isn't signed in yet: the user runs  docker compose exec -it codex codex login --device-auth"} (${h.version ?? "codex"}).\nProjects in ~/code: ${h.projects.join(", ") || "none yet"}`,
+          };
+        },
+      },
+      {
+        name: "run",
+        description: "Runs a coding job with Codex in one ~/code project: it edits files and runs commands there, then reports what it did and which files changed",
+        inputSchema: {
+          type: "object",
+          properties: {
+            project: { type: "string", description: "the folder name in ~/code" },
+            task: { type: "string", description: "the complete coding task, including how to check it" },
+          },
+          required: ["project", "task"],
+        },
+        readOnly: false,
+        // It changes and can overwrite files, so the user always approves it
+        annotations: { destructiveHint: true },
+        run: async (a) => {
+          const job = (await codexFetch("/jobs", { method: "POST", body: { project: String(a.project ?? ""), task: String(a.task ?? "") } })) as Job;
+          hive.log("coder", "codex", `Codex job in ${job.project}: ${String(a.task ?? "").slice(0, 100)}`);
+          const until = Date.now() + 10 * 60_000;
+          for (;;) {
+            const j = (await codexFetch(`/jobs/${job.id}`)) as Job;
+            if (!["queued", "running"].includes(j.status)) return { text: report(j), isError: j.status === "failed" };
+            if (Date.now() > until) return { text: `${report(j)}\n\nStill ${j.status}: check later with codex.job_status (job ${j.id}).` };
+            await new Promise((r) => setTimeout(r, 3000));
+          }
+        },
+      },
+      {
+        name: "job_status",
+        description: "How a Codex job is going (or the latest ones)",
+        inputSchema: { type: "object", properties: { job: { type: "string" } } },
+        readOnly: true,
+        run: async (a) => {
+          const id = String(a.job ?? "").trim();
+          if (/^[a-f0-9]{12}$/.test(id)) return { text: report((await codexFetch(`/jobs/${id}`)) as Job) };
+          const list = ((await codexFetch("/jobs")) as { jobs: Job[] }).jobs;
+          return { text: list.length ? list.slice(0, 6).map((j) => `- ${j.id} ${j.project}: ${j.status}`).join("\n") : "No Codex jobs yet." };
+        },
+      },
+    ],
+  };
+}
 
 /** Jarvis's book tools: list books, set or match cover colours, make the ebook cover. */
 function booksTools(): LocalToolServer {

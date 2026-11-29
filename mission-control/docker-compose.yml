@@ -40,6 +40,7 @@ services:
       TRANSCRIBE_WITH: ${TRANSCRIBE_WITH:-whisper}
       # Tools (MCP servers) the agents may use: the tools service below
       TOOLS_URL: http://tools:3040
+      CODEX_URL: http://codex:3060
       # Folders the Coder and File agents may edit (one per project; data/workspaces by
       # default). To let them work on your own repos, mount the folder that holds them
       # (the volume line below) and uncomment this:
@@ -198,6 +199,23 @@ services:
     networks: [render, studio-out]
     restart: unless-stopped
 
+  # Coding jobs on your ChatGPT subscription: OpenAI's Codex CLI working in the projects in
+  # ~/code (CODE_DIR), the only folder of yours it sees. Sign in once:
+  #   docker compose exec -it codex codex login --device-auth
+  # Jarvis hands it coding jobs (codex.run asks you first). Its login stays in the codex_home volume.
+  codex:
+    build: ./codex
+    environment:
+      # Codex's own sandbox inside the container; if jobs fail with sandbox errors, set
+      # CODEX_SANDBOX=danger-full-access in .env (the container, with only ~/code in it, is the boundary)
+      CODEX_SANDBOX: ${CODEX_SANDBOX:-workspace-write}
+      CODEX_TIMEOUT_MIN: ${CODEX_TIMEOUT_MIN:-30}
+    volumes:
+      - ${CODE_DIR:-~/code}:/workspace
+      - codex_home:/codex-home
+    networks: [render, codex-out]
+    restart: unless-stopped
+
   # Tools for the agents: the MCP servers listed in tools/tools.json. Its own networks:
   # one to the harness only, one out to the internet for the tools. It sees none of
   # your files and none of Mission Control's keys; tool API keys go in tools/.env.
@@ -244,7 +262,10 @@ networks:
   tools-out: {}
   # The studio's way to ComfyUI on the PC (host.docker.internal)
   studio-out: {}
+  # The Codex worker's way out to OpenAI
+  codex-out: {}
 
 volumes:
+  codex_home:
   brain_pgdata:
   nocodb_data:
