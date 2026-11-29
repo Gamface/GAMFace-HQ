@@ -43,6 +43,7 @@ test("Jarvis's studio tools: add vocals writes lyrics and starts the job; nothin
     calls.push({ path, ...init });
     if (path === "/songs") return { songs: SONGS };
     if (path === "/jobs" && init.method === "POST") return { id: "dddddddddddd", title: "Add vocals: GAMFACE-ALL BLACKS-INSTRU" };
+    if (path.endsWith("/retry")) return { id: "ffffffffffff", title: "Add vocals: GAMFACE-ALL BLACKS-INSTRU" };
     if (path.startsWith("/import")) return { files: [{ path: "GAMFACE-ALL BLACKS-INSTRU.mp3", sizeMB: 3.4 }] };
     if (path === "/songs/import") return { id: "eeeeeeeeeeee", title: "GAMFACE-ALL BLACKS-INSTRU", duration: 150, importedFrom: "GAMFACE-ALL BLACKS-INSTRU.mp3" };
     throw new Error("unexpected " + path);
@@ -68,6 +69,11 @@ test("Jarvis's studio tools: add vocals writes lyrics and starts the job; nothin
   assert.match(out.text, /Started .*job dddddddddddd.*Lyrics used:\n\[Verse\]/s);
   const job = calls.find((c) => c.path === "/jobs")!.body as Record<string, unknown>;
   assert.deepEqual({ type: job.type, song: job.song, prompt: job.prompt }, { type: "vocals", song: "aaaaaaaaaaaa", prompt: "male rapper" });
+
+  await assert.rejects(client.call("studio", "retry_job", { job: "dddddddddddd" }), /needs your approval/);
+  const again = await client.call("studio", "retry_job", { job: "dddddddddddd", lyrics: "[Verse]\nnew words" }, { approved: true });
+  assert.match(again.text, /Started again: .*job ffffffffffff/);
+  assert.deepEqual(calls.at(-1), { path: "/jobs/dddddddddddd/retry", method: "POST", body: { lyrics: "[Verse]\nnew words" } });
 
   const bad = await client.call("studio", "add_vocals", { song: "night" }, { approved: true });
   assert.equal(bad.isError, true);

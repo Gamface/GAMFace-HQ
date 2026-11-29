@@ -47,8 +47,10 @@ interface Job {
   progress: string;
   error?: string;
   result?: { message: string; files: string[]; song?: string };
-  params: { song?: string };
+  params: { song?: string; prompt?: string; lyrics?: string; [k: string]: unknown };
   createdAt: number;
+  retryOf?: string;
+  retriedAs?: string;
 }
 
 interface Output {
@@ -64,6 +66,93 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e)).rep
 const input = "w-full bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-cyan-500";
 const btn = "px-3 py-1.5 rounded text-xs font-medium disabled:opacity-50";
 const primary = `${btn} bg-cyan-600 hover:bg-cyan-500 text-white`;
+
+/** Copies text to the clipboard (with a fallback for pages the browser doesn't count as secure). */
+function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {
+  const [done, setDone] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const t = document.createElement("textarea");
+      t.value = text;
+      t.style.position = "fixed";
+      t.style.opacity = "0";
+      document.body.appendChild(t);
+      t.select();
+      document.execCommand("copy");
+      t.remove();
+    }
+    setDone(true);
+    setTimeout(() => setDone(false), 1500);
+  };
+  return (
+    <button type="button" disabled={!text.trim()} onClick={() => void copy()} className="text-[11px] text-slate-400 hover:text-cyan-300 disabled:opacity-40">
+      {done ? "✓ Copied" : `📋 ${label}`}
+    </button>
+  );
+}
+
+/** Retry for a failed or cancelled job: the same settings, or with the prompt and lyrics changed first. */
+function JobRetry({ job, onDone, onError }: { job: Job; onDone: () => void; onError: (e: unknown) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [prompt, setPrompt] = useState(String(job.params.prompt ?? ""));
+  const [lyrics, setLyrics] = useState(String(job.params.lyrics ?? ""));
+  const hasPrompt = typeof job.params.prompt === "string";
+  const hasLyrics = typeof job.params.lyrics === "string";
+  const retry = async (changes: Record<string, string>) => {
+    setBusy(true);
+    try {
+      await send("POST", `/api/studio/jobs/${job.id}/retry`, changes);
+      setEditing(false);
+      onDone();
+    } catch (e) {
+      onError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const changes = () => ({ ...(hasPrompt ? { prompt } : {}), ...(hasLyrics ? { lyrics } : {}) });
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-3">
+        <button disabled={busy} onClick={() => void retry({})} className="text-[11px] text-cyan-300 hover:text-cyan-200 disabled:opacity-50">
+          {busy ? "Starting…" : "↻ Retry"}
+        </button>
+        {(hasPrompt || hasLyrics) && (
+          <button disabled={busy} onClick={() => setEditing((v) => !v)} className="text-[11px] text-slate-400 hover:text-cyan-300">
+            {editing ? "Close" : "✎ Edit & retry"}
+          </button>
+        )}
+      </div>
+      {editing && (
+        <div className="space-y-1.5">
+          {hasPrompt && (
+            <label className="block text-[11px] text-slate-400">
+              Prompt
+              <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={2} className={`${input} mt-1 text-xs`} />
+            </label>
+          )}
+          {hasLyrics && (
+            <label className="block text-[11px] text-slate-400">
+              <span className="flex items-center gap-2">
+                Lyrics
+                <span className="ml-auto">
+                  <CopyButton text={lyrics} />
+                </span>
+              </span>
+              <textarea value={lyrics} onChange={(e) => setLyrics(e.target.value)} rows={8} className={`${input} mt-1 font-mono text-xs`} />
+            </label>
+          )}
+          <button disabled={busy} onClick={() => void retry(changes())} className={primary}>
+            {busy ? "Starting…" : "Retry with these"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 const quiet = `${btn} border border-slate-700 text-slate-300 hover:bg-slate-800`;
 const fileUrl = (rel: string, download = false) => `${HARNESS_URL}/api/studio/files/${rel.split("/").map(encodeURIComponent).join("/")}${download ? "?download=1" : ""}`;
 const mmss = (s?: number) => (s === undefined ? "" : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`);
@@ -402,7 +491,10 @@ function AddVocals({ song, health, onJob }: { song: Song; health: Health | null;
       <label className="block text-xs text-slate-400">
         <span className="flex items-center gap-2">
           Lyrics, with [verse], [chorus], [bridge]
-          <button type="button" disabled={Boolean(busy)} onClick={() => void write()} className={`${quiet} ml-auto`}>
+          <span className="ml-auto">
+            <CopyButton text={lyrics} />
+          </span>
+          <button type="button" disabled={Boolean(busy)} onClick={() => void write()} className={quiet}>
             {busy === "write" ? "Writing…" : lyrics ? "Write new lyrics" : "✍ Write lyrics for me"}
           </button>
         </span>
@@ -514,7 +606,12 @@ function NewSong({ health, onJob }: { health: Health | null; onJob: () => void }
         <input value={f.title} onChange={(e) => set("title", e.target.value)} className={`${input} mt-1`} placeholder="Late Night Signal" />
       </label>
       <label className="block text-xs text-slate-400">
-        Lyrics (leave empty for an instrumental). Mark parts with [verse], [chorus], [bridge].
+        <span className="flex items-center gap-2">
+          Lyrics (leave empty for an instrumental). Mark parts with [verse], [chorus], [bridge].
+          <span className="ml-auto">
+            <CopyButton text={f.lyrics} />
+          </span>
+        </span>
         <textarea value={f.lyrics} onChange={(e) => set("lyrics", e.target.value)} rows={6} className={`${input} mt-1 font-mono text-xs`} placeholder={"[verse]\nCity lights are humming low\n\n[chorus]\nStay with me till the morning"} />
       </label>
       <div className="flex flex-wrap gap-3">
@@ -729,6 +826,9 @@ export default function StudioPage() {
             {song.lyrics && (
               <details className="text-xs text-slate-400">
                 <summary className="cursor-pointer">Lyrics</summary>
+                <div className="mt-1">
+                  <CopyButton text={song.lyrics} label="Copy lyrics" />
+                </div>
                 <pre className="whitespace-pre-wrap font-sans mt-1">{song.lyrics}</pre>
               </details>
             )}
@@ -752,6 +852,9 @@ export default function StudioPage() {
                 </div>
                 {j.status === "running" && j.progress && <p className="text-[11px] text-cyan-300">{j.progress}…</p>}
                 {j.error && <p className="text-[11px] text-rose-300">{j.error}</p>}
+                {(j.status === "failed" || j.status === "cancelled") &&
+                  (j.retriedAs ? <p className="text-[11px] text-slate-500">Retried</p> : <JobRetry job={j} onDone={load} onError={(e) => setError(errText(e))} />)}
+                {typeof j.params.lyrics === "string" && j.params.lyrics.trim() && j.status !== "failed" && j.status !== "cancelled" && <CopyButton text={j.params.lyrics} label="Copy lyrics" />}
                 {j.result && (
                   <div className="space-y-1">
                     <p className="text-[11px] text-slate-400">{j.result.message}</p>
