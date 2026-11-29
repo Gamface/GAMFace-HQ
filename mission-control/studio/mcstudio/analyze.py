@@ -17,9 +17,10 @@ def tempo_key(path: Path, max_seconds: float = 120) -> dict:
 
     try:
         import librosa
-    except ImportError:
+
+        y, sr = librosa.load(str(path), sr=22050, mono=True, duration=max_seconds)
+    except Exception:  # noqa: BLE001 - no librosa, or it couldn't start: go on without the estimate
         return {}
-    y, sr = librosa.load(str(path), sr=22050, mono=True, duration=max_seconds)
     if y.size < sr:
         return {}
     out: dict = {}

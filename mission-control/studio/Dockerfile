@@ -27,6 +27,8 @@ COPY tests ./tests
 RUN useradd -u 1000 -m mcstudio && chown -R mcstudio /models
 # Starts as root only to give the data folder (created by Docker) to the studio user, then
 # drops to that user (server.py, drop_root)
-ENV PORT=3050 PYTHONUNBUFFERED=1 QT_QPA_PLATFORM=offscreen STUDIO_DATA=/data STUDIO_UID=1000
+# NUMBA_CACHE_DIR: librosa compiles with numba, which caches in site-packages unless told
+# otherwise, and the studio user can't write there ("cannot cache function ... no locator")
+ENV PORT=3050 PYTHONUNBUFFERED=1 NUMBA_CACHE_DIR=/tmp/numba-cache QT_QPA_PLATFORM=offscreen STUDIO_DATA=/data STUDIO_UID=1000
 EXPOSE 3050
 CMD ["python", "server.py"]

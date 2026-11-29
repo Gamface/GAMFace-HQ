@@ -180,6 +180,8 @@ services:
     environment:
       COMFY_URL: ${COMFY_URL:-http://host.docker.internal:8188}
       VOICE_URL: http://voice:3030
+      # librosa (tempo and key) caches its compiled code here: the studio user can't write to site-packages
+      NUMBA_CACHE_DIR: /tmp/numba-cache
       # Free stock photos and clips for themed music videos (pexels.com/api, pixabay.com/api/docs)
       PEXELS_API_KEY: ${PEXELS_API_KEY:-}
       PIXABAY_API_KEY: ${PIXABAY_API_KEY:-}
