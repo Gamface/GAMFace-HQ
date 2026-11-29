@@ -3110,7 +3110,7 @@ const STUDIO_ROUTES: { method: string; path: RegExp }[] = [
   { method: "GET", path: /^\/(songs|jobs)\/[a-f0-9]{12}$/ },
   { method: "GET", path: /^\/files\/[A-Za-z0-9._/-]+$/ },
   { method: "POST", path: /^\/(songs|jobs)$/ },
-  { method: "POST", path: /^\/jobs\/[a-f0-9]{12}\/cancel$/ },
+  { method: "POST", path: /^\/jobs\/[a-f0-9]{12}\/(cancel|retry)$/ },
   { method: "DELETE", path: /^\/songs\/[a-f0-9]{12}$/ },
 ];
 

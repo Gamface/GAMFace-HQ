@@ -16,6 +16,8 @@ Windows (COMFY_URL); everything else runs here on the CPU.
   DELETE /outputs/<path>              move a finished file to data/.trash (it can be put back)
   POST /jobs {type, ...}              split | song | vocals | practice | karaoke | sheet | daw | upscale | edit
   GET  /jobs, /jobs/<id>; POST /jobs/<id>/cancel
+  POST /jobs/<id>/retry {prompt?, lyrics?, ...}  run a failed or cancelled job again with the same
+                                      settings (and the prompt, lyrics or other settings you change)
   GET  /outputs                       finished work, newest first
   GET  /files/<path>                  any file under the data folder (byte ranges for players)
 """
@@ -268,6 +270,20 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(201, videojobs.save_media(str(body.get("folder") or ""), str(body.get("filename") or ""), str(body.get("data") or ""), DATA))
                 except (binascii.Error, ValueError) as e:
                     return self.send(400, {"error": str(e) if isinstance(e, ValueError) and not isinstance(e, binascii.Error) else "Send the file as base64"})
+            if len(p) == 3 and p[0] == "jobs" and p[2] == "retry":
+                old, err = jobs.retry_source(p[1])
+                if err:
+                    return self.send(404 if old is None else 400, {"error": err})
+                kind = old["type"]
+                params = {**old["params"], **{k: v for k, v in body.items() if k in ALLOWED.get(kind, set())}}
+                err = check_params(kind, dict(params), library)
+                if err:
+                    return self.send(400, {"error": err})
+                job = jobs.add(kind, params, job_title(kind, params, library))
+                jobs.update(job, retryOf=old["id"])
+                jobs.update(old, retriedAs=job["id"])
+                worker.wake.set()
+                return self.send(201, job)
             if len(p) == 3 and p[0] == "jobs" and p[2] == "cancel":
                 err = jobs.cancel(p[1])
                 return self.send(400 if err else 200, {"error": err} if err else {"ok": True})

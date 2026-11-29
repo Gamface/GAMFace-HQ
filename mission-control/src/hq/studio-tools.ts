@@ -204,7 +204,7 @@ export function studioTools(opts: {
       "Mission Control's studio: find tracks in the user's Music folder, add them, write lyrics, sing lyrics over an instrumental, make songs (ACE-Step); and work on pictures: text on artwork, SVG designs, upscale 4x, repaint parts, finishing (contrast, colour, sharpen, vignette), composite, convert",
     notes:
       "To put lyrics on a track the user names (a file path like C:\\Users\\...\\Song.mp3, or a title): studio.list_songs to see if it's already in the studio; if not, studio.find_music then studio.import_song with the path; then studio.add_vocals with that song " +
-      "(it writes lyrics from the theme when you don't pass any). Songs and vocals take a few minutes on the graphics card: the tools start the job and the result appears on the Studio page; studio.job_status checks on it. " +
+      "(it writes lyrics from the theme when you don't pass any). Songs and vocals take a few minutes on the graphics card: the tools start the job and the result appears on the Studio page; studio.job_status checks on it, and studio.retry_job runs a failed one again with the same prompt and lyrics. " +
       "You can write lyrics yourself with studio.write_lyrics. Never say you can't write lyrics or reach the file: use these tools. " +
       "PICTURES: name a picture by its studio path (pictures/... or outputs/...), a picture's file name on this card, or a path on the PC. Picture tools never change the original: each makes a new file. " +
       "To fix part of a picture: studio.preview_picture with a question (Jarvis Vision looks at the grid and answers, e.g. with the pixel box around a thing), then studio.edit_picture with boxes in those pixels. " +
@@ -350,6 +350,29 @@ export function studioTools(opts: {
           const list: Job[] = /^[a-f0-9]{12}$/.test(id) ? [(await studio(`/jobs/${id}`)) as Job] : (((await studio("/jobs")) as { jobs?: Job[] }).jobs ?? []).slice(0, 6);
           if (!list.length) return { text: "No studio jobs yet." };
           return { text: list.map((j) => `- ${j.title} (job ${j.id}): ${j.status}${j.progress ? `, ${j.progress}` : ""}${j.error ? ` — ${j.error}` : ""}${j.result?.message ? ` — ${j.result.message}` : ""}`).join("\n") };
+        },
+      },
+      {
+        name: "retry_job",
+        description: "Runs a failed or cancelled studio job again with the same settings (prompt, lyrics, song). Pass prompt or lyrics to change them for the retry. Fix what made it fail first (e.g. ComfyUI not running).",
+        inputSchema: {
+          type: "object",
+          properties: {
+            job: { type: "string", description: "the failed job's id (from studio.job_status)" },
+            prompt: { type: "string", description: "a new prompt/style (optional)" },
+            lyrics: { type: "string", description: "new lyrics (optional)" },
+          },
+          required: ["job"],
+        },
+        readOnly: false,
+        run: async (a) => {
+          const id = str(a.job, 20);
+          if (!/^[a-f0-9]{12}$/.test(id)) return { text: "Give the failed job's id (studio.job_status lists them)", isError: true };
+          const changes: Record<string, string> = {};
+          if (str(a.prompt, 600)) changes.prompt = str(a.prompt, 600);
+          if (str(a.lyrics, 4000)) changes.lyrics = str(a.lyrics, 4000);
+          const job = (await studio(`/jobs/${id}/retry`, { method: "POST", body: changes })) as { id: string; title: string };
+          return { text: `Started again: ${job.title} (job ${job.id}). It lands on the Studio page when done; check with studio.job_status.` };
         },
       },
       {

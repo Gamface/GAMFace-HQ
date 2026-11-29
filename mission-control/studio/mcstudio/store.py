@@ -155,6 +155,18 @@ class Jobs:
                 return "That job has already finished"
             return None
 
+    def retry_source(self, jid: str) -> tuple[dict | None, str | None]:
+        """The failed or cancelled job to run again with the same settings, or why it can't be."""
+        with self.lock:
+            j = self.get(jid)
+            if not j:
+                return None, "Job not found"
+            if j["status"] not in ("failed", "cancelled"):
+                return j, "Only a failed or cancelled job can be retried"
+            if j.get("retriedAs"):
+                return j, "That job has already been retried: retry the newer one"
+            return j, None
+
 
 def outputs(root: Path | None = None, limit: int = 100) -> list[dict]:
     """Finished work, newest first: one entry per output folder with its files."""
