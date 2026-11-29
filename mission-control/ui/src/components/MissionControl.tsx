@@ -26,6 +26,7 @@ import FilesPage from "./FilesPage";
 import ProjectSwitcher from "./ProjectSwitcher";
 import { useProjects } from "../project";
 import ApprovalsBar from "./ApprovalsBar";
+import LiveTalk from "./LiveTalk";
 import HomePage from "./HomePage";
 import InboxPage from "./InboxPage";
 import type { SystemInfo } from "./HomePage";
@@ -294,6 +295,8 @@ export default function MissionControl() {
       <div className="fixed top-3 md:top-[84px] left-1/2 -translate-x-1/2 w-[min(1100px,96vw)] z-40 shadow-2xl shadow-black/70 rounded-lg bg-slate-950">
         <ApprovalsBar />
       </div>
+      {/* Live talk: a spoken call with Jarvis, from any page */}
+      <LiveTalk />
       {view === "home" && (
         <HomePage
           connection={connection}

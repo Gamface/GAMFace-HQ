@@ -19,6 +19,7 @@ import {
 import { BrowserSession, Frame, SEARCH_SITES } from "./hq/browser";
 import { runBrowserAgent } from "./hq/browser-agent";
 import { runToolAgent } from "./hq/tool-agent";
+import { LiveSessions, isNoise, liveTurn, type LiveDeps, type LiveEvent } from "./hq/live";
 import { studioTools, writeLyrics } from "./hq/studio-tools";
 import { StreamGuard, redact } from "./hq/guard";
 import { Hive } from "./hq/hive";
@@ -3721,6 +3722,140 @@ app.post("/api/voice/preview", requireToken, async (req, res) => {
   if ("error" in out) return res.status(502).json(out);
   res.setHeader("X-Voice", out.voice);
   sendBytes(req, res, out.wav, "audio/wav");
+});
+
+// --- Live talk ----------------------------------------------------------------------------
+// A spoken call with Jarvis (the 🎙 Live button): the page sends what it hears, the harness
+// answers sentence by sentence with Kokoro audio. See hq/live.ts.
+const live = new LiveSessions();
+const liveId = (v: unknown) => (typeof v === "string" && /^[A-Za-z0-9-]{8,64}$/.test(v) ? v : "");
+
+/** What Jarvis says before a call that changes something: "Shall I studio add vocals for All Blacks?" */
+function liveQuestion(server: string, tool: string, args: Record<string, unknown>): string {
+  const subject = ["song", "title", "book", "path", "picture", "job", "folder", "project", "kind", "theme"].map((k) => args[k]).find((v): v is string => typeof v === "string" && v.trim().length > 0);
+  return `Shall I ${server} ${tool.replace(/_/g, " ")}${subject ? ` for ${subject.slice(0, 60)}` : ""}?`;
+}
+
+function liveDeps(): LiveDeps {
+  const who = assets.brand().voice;
+  return {
+    route: async (text) => (await routeTask(roleJson("router"), "router", text)).agent,
+    chat: async (messages, signal, onToken) => (await gateway.stream("planner", messages, signal, onToken, (note) => hive.log("planner", "policy", note))).text,
+    tools: tools
+      ? async (request, confirm, status, signal) => {
+          const servers = await tools.list();
+          const available = toolsFor({ readOnly: false, routine: false }, servers);
+          const byName = new Map(available.map((t) => [`${t.server}.${t.name}`, t]));
+          return runToolAgent({
+            task: request,
+            tools: available,
+            call: async (server, tool, args) => {
+              const info = byName.get(`${server}.${tool}`);
+              // A tool that changes things asks out loud first, every time (as cards ask on the Inbox)
+              const ask = Boolean(info && !info.readOnly);
+              if (ask) {
+                if (!(await confirm(liveQuestion(server, tool, args)))) return { text: "Not done: the user said no. Don't try this call again; answer with what you have.", isError: true, ms: 0 };
+                hive.log("tools", "approved", `${server}.${tool} (said yes in Live talk) ${JSON.stringify(args).slice(0, 120)}`);
+              }
+              const out = await tools.call(server, tool, args, { approved: ask });
+              return out.media?.length ? { ...out, media: undefined, text: `${out.text}\n(A picture or clip was made; it isn't saved on a card in Live talk. Say what it shows.)` } : out;
+            },
+            chat: roleJson("tools"),
+            model: "tools",
+            maxSteps: TOOLS_MAX_STEPS,
+            signal,
+            log: (line, kind) => {
+              if (kind !== "action") return;
+              status(line);
+              hive.log("tools", "call", `(Live talk) ${line}`.slice(0, 160));
+            },
+          });
+        }
+      : null,
+    card: (request, agent) => {
+      const made = createTask({ prompt: request, targetAgent: agent, source: "voice" });
+      if (!made.task) throw new Error(typeof made.error === "string" ? made.error : "Couldn't put it on the board");
+      const task = made.task;
+      const done = new Promise<{ ok: boolean; text: string }>((resolve) => {
+        const until = Date.now() + 3 * 3600_000;
+        const timer = setInterval(() => {
+          const t = tasks.get(task.id);
+          if (!t || Date.now() > until) {
+            clearInterval(timer);
+            return resolve({ ok: false, text: "it disappeared from the board" });
+          }
+          if (!TERMINAL_STATUSES.includes(t.status)) return;
+          clearInterval(timer);
+          resolve(t.status === "complete" ? { ok: true, text: t.answer ?? "Done." } : { ok: false, text: t.error ?? t.status });
+        }, 3000);
+      });
+      return { id: task.id, title: task.title ?? request.slice(0, 60), done };
+    },
+    speak: async (text, signal) => {
+      if (!voice) throw new Error("No voice service is set up (VOICE_URL)");
+      const out = await voice.speak(text.slice(0, 600), who, 1, signal, true);
+      if ("error" in out) throw new Error(out.error);
+      return out.wav.toString("base64");
+    },
+  };
+}
+
+app.get("/api/live/status", async (_req, res) => {
+  const h = voice ? await voice.health() : null;
+  res.json({ ready: Boolean(h?.ready && h.whisper), voice: Boolean(voice), whisper: h?.whisper ?? null, error: !voice ? "No voice service is set up (VOICE_URL)" : !h ? "The voice service isn't answering" : !h.ready ? "The voice models are still loading" : !h.whisper ? "Whisper isn't loaded in the voice service" : h.error });
+});
+
+// What the page heard (a WAV of one utterance) as text
+app.post("/api/live/hear", requireToken, async (req, res) => {
+  if (!voice) return res.status(400).json({ error: "No voice service is set up (VOICE_URL)" });
+  const audio = typeof req.body?.audio === "string" ? Buffer.from(req.body.audio, "base64") : null;
+  if (!audio || audio.length < 1000) return res.json({ text: "" });
+  if (audio.length > 8 * 1024 * 1024) return res.status(413).json({ error: "That's too long for one turn" });
+  const out = await voice.transcribe(audio, "Jarvis, Mission Control, HQ, studio, lyrics, vocals, InstaDoodle, ToonBee, Codex", AbortSignal.timeout(60_000));
+  if ("error" in out) return res.status(502).json(out);
+  const text = out.text.trim();
+  res.json({ text: isNoise(text) ? "" : text });
+});
+
+// One spoken turn, streamed as JSON lines: say (sentence + WAV), status, confirm, card, done, error
+app.post("/api/live/turn", requireToken, async (req, res) => {
+  const id = liveId(req.body?.session);
+  const text = typeof req.body?.text === "string" ? req.body.text.trim().slice(0, 2000) : "";
+  if (!id || !text) return res.status(400).json({ error: "session and text are required" });
+  if (!voice) return res.status(400).json({ error: "No voice service is set up (VOICE_URL)" });
+  const session = live.get(id);
+  res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("X-Accel-Buffering", "no");
+  res.flushHeaders();
+  const send = (e: LiveEvent) => {
+    if (!res.writableEnded) res.write(`${JSON.stringify(e)}\n`);
+  };
+  send({ type: "heard", text });
+  hive.log("planner", "live", `heard: ${text.slice(0, 120)}`);
+  await liveTurn(liveDeps(), session, text, send);
+  res.end();
+});
+
+// The user started talking over Jarvis: stop the turn
+app.post("/api/live/cancel", requireToken, (req, res) => {
+  const id = liveId(req.body?.session);
+  if (id) live.get(id).cancel();
+  res.json({ ok: true });
+});
+
+// Cards that finished since the last look, with their spoken headline
+app.get("/api/live/news", requireToken, (req, res) => {
+  const id = liveId(req.query.session);
+  if (!id) return res.status(400).json({ error: "session is required" });
+  const s = live.get(id);
+  res.json({ news: s.news.splice(0), waiting: s.pending?.question ?? null });
+});
+
+app.post("/api/live/hangup", requireToken, (req, res) => {
+  const id = liveId(req.body?.session);
+  if (id) live.end(id);
+  res.json({ ok: true });
 });
 
 app.post("/api/tasks/:id/pdf", requireToken, async (req, res) => {

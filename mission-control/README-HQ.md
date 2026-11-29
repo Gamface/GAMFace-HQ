@@ -337,6 +337,33 @@ API (through the harness): `GET /api/studio/health|songs|jobs|outputs`, `GET /ap
 `DELETE /api/studio/outputs/<path>` (to the trash),
 `POST /api/studio/jobs/:id/cancel`, `GET /api/studio/files/<path>` (`?download=1`).
 
+## Live talk: talk with Jarvis out loud
+
+The **🎙 Live** button (bottom right, on every page) starts a spoken call with Jarvis. It all
+runs on this PC: the voice service's Whisper hears you and Kokoro speaks (the voice is the
+brand voice from Assets). Ideas from The AI Automators' HAL 9001 guide, on HQ's own stack.
+
+- **Just talk.** The page listens all the time with the browser's echo cancellation, notices
+  when you start and stop talking, and sends each thing you say to Whisper.
+- **Quick replies.** Jarvis answers in a sentence or two and starts speaking after the first
+  sentence is written, so the first words usually come in 1–3 seconds. Nothing is read out as
+  markdown, lists or links.
+- **Interrupt him.** Talk over Jarvis and he stops and listens.
+- **Tools out loud.** Studio, books, pictures, clips and Codex work through his tools. Anything
+  that changes something is asked first: "Shall I studio add vocals for All Blacks? Yes or
+  no?" Say yes or no. Silence for a minute counts as no.
+- **Bigger jobs on the board.** Research, browsing, coding and file work become cards (source
+  *voice*); Jarvis says "That's on the board" and, when the card finishes, its headline.
+- **"Still on it."** when a turn has been quiet for 5 seconds.
+- **Hang-up.** The call hangs up after 2 minutes of quiet, or with **Hang up**. **Mute** stops
+  listening without hanging up. **Hide** keeps the call going while you use HQ.
+
+Notes: the microphone works on `http://localhost` (this PC) or an `https` address only, so on
+your phone it needs an https link. Live talk uses the planner's model (Models page), and waits
+its turn on the graphics card if a card is using the same local model. Use headphones if Jarvis
+keeps hearing himself. API: `POST /api/live/hear`, `POST /api/live/turn` (JSON lines),
+`POST /api/live/cancel`, `GET /api/live/news`, `POST /api/live/hangup`, `GET /api/live/status`.
+
 ## Codex: coding jobs on your ChatGPT subscription
 
 The **`codex` container** runs OpenAI's Codex CLI, signed in with your ChatGPT account, so

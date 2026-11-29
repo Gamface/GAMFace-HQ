@@ -112,12 +112,13 @@ export class VoiceClient {
   }
 
   /** Speaks narration. The same text and voice are spoken once (a fixed scene re-renders with the same audio). */
-  async speak(text: string, voice: string, speed = 1, signal?: AbortSignal): Promise<Speech | { error: string }> {
-    const key = createHash("sha256").update(`${voice}|${speed}|${text}`).digest("hex");
+  /** `fast` skips Whisper's word timings (Live talk needs the audio quickly, not captions). */
+  async speak(text: string, voice: string, speed = 1, signal?: AbortSignal, fast = false): Promise<Speech | { error: string }> {
+    const key = createHash("sha256").update(`${voice}|${speed}|${fast}|${text}`).digest("hex");
     const hit = this.cache.get(key);
     if (hit) return hit;
     // About a second of work per sentence on a CPU
-    const out = await this.post<{ audio: string; seconds: number; words: Word[]; voice: string }>("/speak", { text, voice, speed }, 10 * 60_000, signal);
+    const out = await this.post<{ audio: string; seconds: number; words: Word[]; voice: string }>("/speak", { text, voice, speed, ...(fast ? { fast: true } : {}) }, fast ? 60_000 : 10 * 60_000, signal);
     if ("error" in out) return out;
     const speech = { wav: Buffer.from(out.audio, "base64"), seconds: out.seconds, words: out.words ?? [], voice: out.voice };
     this.cache.set(key, speech);
