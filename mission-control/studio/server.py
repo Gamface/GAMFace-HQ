@@ -8,7 +8,7 @@ Windows (COMFY_URL); everything else runs here on the CPU.
   POST /songs {title, filename, data} add audio (base64); it's split into stems straight away
   DELETE /songs/<id>
   GET  /import?q=words                files in the shared music folder (MUSIC_DIR) that match
-  POST /songs/import {path, title?, split?}   add one of them by its path on the PC
+  POST /songs/import {path, title?, split?}  (split: false unless asked)   add one of them by its path on the PC
   GET  /pictures                      pictures you added and the picture tools' results
   GET  /shared?q=&kind=pictures|audio  files in every shared folder (Music, Pictures, Downloads)
   POST /pictures {filename, data}     add a picture (base64); POST /pictures/import {path}
@@ -248,7 +248,7 @@ class Handler(BaseHTTPRequestHandler):
                 if len(raw) > MAX_UPLOAD:  # songs; media has its own limit
                     return self.send(413, {"error": f"Files can be at most {MAX_UPLOAD // 1024 // 1024} MB"})
                 meta = save_upload(library, str(body.get("title") or ""), raw, str(body.get("filename") or "upload"))
-                if body.get("split", True):
+                if body.get("split", False):
                     jobs.add("split", {"song": meta["id"]}, f"Split: {meta['title']}")
                     worker.wake.set()
                 return self.send(201, meta)
@@ -257,7 +257,7 @@ class Handler(BaseHTTPRequestHandler):
                 if src.stat().st_size > MAX_UPLOAD:
                     return self.send(413, {"error": f"Files can be at most {MAX_UPLOAD // 1024 // 1024} MB"})
                 meta = save_upload(library, str(body.get("title") or "") or src.stem, src.read_bytes(), src.name)
-                if body.get("split", True):
+                if body.get("split", False):
                     jobs.add("split", {"song": meta["id"]}, f"Split: {meta['title']}")
                     worker.wake.set()
                 return self.send(201, {**meta, "importedFrom": src.name if src.parent == imports.IMPORT_DIR else str(src).split("/", 2)[-1]})
@@ -366,7 +366,7 @@ class Handler(BaseHTTPRequestHandler):
 ALLOWED = {
     "split": {"song"},
     "song": {"prompt", "title", "lyrics", "seconds", "bpm", "key", "timesig", "language", "seed", "split"},
-    "vocals": {"song", "lyrics", "prompt", "strength", "language", "seed", "title", "vocal_level", "split"},
+    "vocals": {"song", "lyrics", "prompt", "strength", "language", "seed", "title", "vocal_level", "split", "over_original"},
     "practice": {"song", "gains", "speed", "semitones", "start", "end"},
     "karaoke": {"song", "semitones", "lyrics", "keep_backing_vocals"},
     "sheet": {"song", "parts"},

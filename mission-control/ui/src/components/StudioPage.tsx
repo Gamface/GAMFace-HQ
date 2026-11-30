@@ -447,6 +447,7 @@ function AddVocals({ song, health, onJob }: { song: Song; health: Health | null;
   const [style, setStyle] = useState("");
   const [lyrics, setLyrics] = useState("");
   const [strength, setStrength] = useState(0.55);
+  const [overOriginal, setOverOriginal] = useState(false);
   const [busy, setBusy] = useState<"" | "write" | "sing">("");
   const [msg, setMsg] = useState<string | null>(null);
   const write = async () => {
@@ -465,7 +466,7 @@ function AddVocals({ song, health, onJob }: { song: Song; health: Health | null;
     setBusy("sing");
     setMsg(null);
     try {
-      await send("POST", "/api/studio/jobs", { type: "vocals", song: song.id, lyrics, prompt: style, strength });
+      await send("POST", "/api/studio/jobs", { type: "vocals", song: song.id, lyrics, prompt: style, strength, ...(overOriginal ? { over_original: true } : {}) });
       setMsg(`Singing it on the graphics card: see Jobs below. “${song.title} (vocals)” lands in the library when it's done.`);
       onJob();
     } catch (e) {
@@ -505,8 +506,12 @@ function AddVocals({ song, health, onJob }: { song: Song; health: Health | null;
         <input type="range" min={0.3} max={0.8} step={0.05} value={strength} onChange={(e) => setStrength(Number(e.target.value))} className="w-full" />
       </label>
       <p className="text-[11px] text-slate-500">
-        ACE-Step sings the lyrics over this track ({song.bpm ? `${song.bpm} BPM` : "tempo found automatically"}{song.key ? `, ${song.key}` : ""}); its vocals are split out and laid over your original. You also get ACE-Step's own take and the vocals on their own. Lower keeps your beat closer; higher gives the vocals more room.
+        ACE-Step re-performs this track with your lyrics sung on it ({song.bpm ? `${song.bpm} BPM` : "tempo found automatically"}{song.key ? `, ${song.key}` : ""}), starting from your original upload. Voice and music are made together, so they sit right. Lower keeps the music closer to yours; higher gives the vocals more room.
       </p>
+      <label className="flex items-start gap-2 text-[11px] text-slate-400">
+        <input type="checkbox" checked={overOriginal} onChange={(e) => setOverOriginal(e.target.checked)} className="mt-0.5" />
+        <span>Keep my instrumental exactly: split the vocals out of ACE-Step's take and lay them over my original. The split leaves artefacts in the voice and it can drift off the beat, so try the default first.</span>
+      </label>
       <button disabled={Boolean(busy) || !lyrics.trim() || !health?.aceStep} onClick={() => void sing()} className={primary}>
         {busy === "sing" ? "Starting…" : "Sing it"}
       </button>

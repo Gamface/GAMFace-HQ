@@ -187,7 +187,7 @@ and everything else runs in the new **`studio` container**.
 
 | What | Where it runs |
 |---|---|
-| **Add vocals**: lyrics sung over your instrumental, in its tempo and key (found automatically). ACE-Step sings it, its vocals are split out and laid over your original; you also get ACE-Step's own take and the vocals alone. **✍ Write lyrics for me** writes them from a theme | Graphics card (ComfyUI); lyrics by the lead's model |
+| **Add vocals**: lyrics sung over your instrumental, in its tempo and key (found automatically). ACE-Step re-performs your original upload with the lyrics sung on it, and that whole take is the song (voice and music made together, so nothing is split and the voice stays clean). **Keep my instrumental exactly** instead splits the vocals out and lays them over your untouched original (rougher voice, can drift off the beat). **✍ Write lyrics for me** writes them from a theme | Graphics card (ComfyUI); lyrics by the lead's model |
 | **New songs**: ACE-Step 1.5, sung (with your lyrics, marked `[verse]`, `[chorus]`, `[bridge]`) or instrumental, 10 s to 10 min, with BPM, key, time signature and language | Graphics card (ComfyUI) |
 | **Stems**: vocals, drums, bass and other (Hybrid Demucs) | Graphics card with the stems node below; otherwise the CPU (same model, slower) |
 | **Stems mixer**: play every part in sync in the browser, mute, solo, levels | Your browser |
@@ -197,7 +197,7 @@ and everything else runs in the new **`studio` container**.
 | **DAW export**: one ZIP with every stem lined up at 0:00, a REAPER project and steps for Audacity and Ardour | CPU |
 
 Add audio with **+ Add audio** (MP3, WAV, FLAC, M4A, OGG, or a video's sound; up to 100 MB and
-20 minutes): it's split into stems straight away. Only use audio you have the right to use.
+20 minutes). It isn't split into stems until you press **Split into stems** (the mixer, practice tracks, karaoke, sheet music and DAW exports need stems; adding vocals doesn't). Only use audio you have the right to use.
 Everything lands in `mission-control/data/studio` (`library/` for songs and stems, `outputs/`
 for finished work), and each job's files play or download from the page.
 

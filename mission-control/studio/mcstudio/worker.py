@@ -159,10 +159,12 @@ class Worker:
             raise ValueError("ACE-Step 1.5 isn't in ComfyUI yet: open ComfyUI (http://127.0.0.1:8188), pick Templates > Audio > ACE-Step 1.5 and let it download the models (either the all-in-one checkpoint or the split files), then try again.")
         return models
 
-    def do_vocals(self, job: dict, song: str, lyrics: str, prompt: str = "", strength: float = 0.55, language: str = "en", seed: int | None = None, title: str = "", vocal_level: float = 1.0, split: bool = True) -> dict:
+    def do_vocals(self, job: dict, song: str, lyrics: str, prompt: str = "", strength: float = 0.55, language: str = "en", seed: int | None = None, title: str = "", vocal_level: float = 1.0, split: bool = False, over_original: bool = False) -> dict:
         """Sings lyrics over an instrumental. ACE-Step re-sings the track with the lyrics, starting
-        from the instrumental itself (so the timing and key carry over); its vocals are split out and
-        laid over the original instrumental. The ACE-Step take is kept too."""
+        from your original upload (so the timing and key carry over), and its whole take is the
+        result: voice and music made together, so they sit right. With over_original, the take's
+        vocals are split out and laid over your untouched instrumental instead (that split leaves
+        artefacts in the voice, and the voice can drift off your beat, so it isn't the default)."""
         meta = self.song(song)
         models = self.ace()
         src = self.library.original(song)
@@ -197,6 +199,25 @@ class Worker:
             if not files:
                 raise ComfyError("ACE-Step finished but saved no audio")
             take = audio.to_wav(self.comfy.fetch(files[0], t / "take.flac"), t / "take.wav")
+            if not over_original:
+                # The take as it is, exactly as long as your track: nothing is split
+                final = audio.to_wav(take, t / "final.wav", end=dur)
+                new = self.library.create(title, "vocals", fromSong=song, prompt=style, lyrics=lyrics, bpm=int(bpm), key=key, seed=seed, strength=strength)
+                shutil.copyfile(final, self.library.original(new["id"]))
+                self.library.update(new["id"], duration=audio.duration(final))
+                files_out = [audio.to_mp3(final, out / f"{name}.mp3", loudness=-14)]
+                lyr = out / f"{name}-lyrics.txt"
+                lyr.write_text(f"{title}\n\nFrom: {meta['title']}\nStyle: {tags}\nBPM: {int(bpm)}  Key: {key}  Strength: {strength}  Seed: {seed}  Model: {models['label']}\n\n{lyrics}\n")
+                files_out.append(lyr)
+                if split:
+                    self.jobs.add("split", {"song": new["id"]}, f"Split {title}")
+                    self.wake.set()
+                return {
+                    "message": f"Sang the lyrics on “{meta['title']}”: “{title}” is in the library ({int(bpm)} BPM, {key}). "
+                    f"ACE-Step re-performed your track with the vocals at strength {strength:.2f}: lower keeps the music closer to yours, higher gives the voice more room.",
+                    "song": new["id"],
+                    "files": self.rel(*files_out),
+                }
             stems_dir = t / "stems"
             device, note = self.separate(job, f"vocals-{song}", take, stems_dir)
             vocals = stems_dir / "vocals.wav"

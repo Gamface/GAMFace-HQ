@@ -238,21 +238,21 @@ export function studioTools(opts: {
       },
       {
         name: "import_song",
-        description: "Adds an audio file from the user's Music folder to the studio library (and splits it into stems)",
+        description: "Adds an audio file from the user's Music folder to the studio library. It isn't split into stems unless split is true (adding vocals doesn't need stems)",
         inputSchema: {
           type: "object",
           properties: {
             path: { type: "string", description: "the file's path as the user wrote it (C:\\Users\\...\\Song.mp3) or as studio.find_music listed it" },
             title: { type: "string", description: "a title; defaults to the file name" },
-            split: { type: "boolean", description: "split into stems afterwards (default true)" },
+            split: { type: "boolean", description: "split into stems afterwards, for the mixer, practice tracks, karaoke or sheet music (default false)" },
           },
           required: ["path"],
         },
         readOnly: false,
         annotations: { destructiveHint: false },
         run: async (a) => {
-          const meta = (await studio("/songs/import", { method: "POST", body: { path: str(a.path, 1000), title: str(a.title, 120), split: a.split !== false } })) as StudioSong & { importedFrom?: string };
-          return { text: `Added "${meta.title}" (id ${meta.id}, ${Math.round(meta.duration ?? 0)} s) to the studio from ${meta.importedFrom}.${a.split !== false ? " It's being split into stems." : ""}` };
+          const meta = (await studio("/songs/import", { method: "POST", body: { path: str(a.path, 1000), title: str(a.title, 120), split: a.split === true } })) as StudioSong & { importedFrom?: string };
+          return { text: `Added "${meta.title}" (id ${meta.id}, ${Math.round(meta.duration ?? 0)} s) to the studio from ${meta.importedFrom}.${a.split === true ? " It's being split into stems." : ""}` };
         },
       },
       {
@@ -286,6 +286,7 @@ export function studioTools(opts: {
             style: { type: "string", description: "voice and delivery, e.g. 'female soul singer' or 'male rapper, aggressive'" },
             strength: { type: "number", description: "0.3-0.8: how freely ACE-Step reworks the track around the vocals (default 0.55)" },
             language: { type: "string", description: "language code, default en" },
+            over_original: { type: "boolean", description: "only when the user insists the music stays exactly theirs: the vocals are split out of ACE-Step's take and laid over the original (rougher voice, can drift off the beat). Default false: ACE-Step's whole take" },
           },
           required: ["song"],
         },
@@ -301,6 +302,7 @@ export function studioTools(opts: {
             prompt: str(a.style, 300),
             ...(num(a.strength) !== undefined ? { strength: num(a.strength) } : {}),
             language: str(a.language, 8) || "en",
+            ...(a.over_original === true ? { over_original: true } : {}),
           });
           return { text: `Started "${job.title}" (job ${job.id}). It takes a few minutes; the finished song appears on the Studio page and in the library as "${song.title} (vocals)".\n\nLyrics used:\n${lyrics}` };
         },

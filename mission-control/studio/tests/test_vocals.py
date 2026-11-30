@@ -58,7 +58,20 @@ class VocalsTests(unittest.TestCase):
         self.assertEqual(check_params("vocals", {"song": song["id"]}, self.lib), "Write the lyrics to sing (or ask Jarvis to write them)")
         params = {"song": song["id"], "lyrics": "[Verse]\nblack on black\n[Chorus]\nall blacks", "prompt": "trap, male rapper"}
         self.assertIsNone(check_params("vocals", params, self.lib), "works on a song that isn't split yet")
+        # By default ACE-Step's whole take is the result: nothing is split, so the voice keeps
+        # its quality and sits on the music it was sung with
         job = self.jobs.add("vocals", params, "Add vocals")
+        w.run(job)
+        j = self.jobs.get(job["id"])
+        self.assertEqual(j["status"], "done", j.get("error"))
+        self.assertEqual(len(fake.prompts), 1, "only the ACE-Step run: no stem split")
+        self.assertEqual([Path(f).name for f in j["result"]["files"]], ["all-blacks-vocals.mp3", "all-blacks-vocals-lyrics.txt"])
+        take = self.lib.get(j["result"]["song"])
+        self.assertAlmostEqual(audio.duration(self.lib.original(take["id"])), 10, delta=0.2)
+        self.assertIsNone(self.jobs.next_queued(), "the new song isn't split unless asked")
+
+        # Over your original instrumental: the take's vocals are split out and laid over it
+        job = self.jobs.add("vocals", {**params, "over_original": True, "split": True}, "Add vocals")
         w.run(job)
         j = self.jobs.get(job["id"])
         self.assertEqual(j["status"], "done", j.get("error"))
