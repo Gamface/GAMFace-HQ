@@ -337,6 +337,25 @@ API (through the harness): `GET /api/studio/health|songs|jobs|outputs`, `GET /ap
 `DELETE /api/studio/outputs/<path>` (to the trash),
 `POST /api/studio/jobs/:id/cancel`, `GET /api/studio/files/<path>` (`?download=1`).
 
+## Automations
+
+HQ does these by itself. Each can be turned off in `.env`.
+
+| Automation | What happens | Setting |
+|---|---|---|
+| **ComfyUI on demand** | A studio job that needs ComfyUI (songs, vocals, upscale, repaint, AI pictures) while it's down asks the PC to start it and waits up to 2½ minutes, instead of failing. Needs a one-time `sudo bash scripts/setup-comfy-autostart.sh` in WSL (a small service that runs the *Mission Control ComfyUI* scheduled task when asked). | `COMFY_START_WAIT` |
+| **Auto-retry** | A studio job that failed only because ComfyUI wasn't running runs again by itself when ComfyUI is back (once, within a day). | always on |
+| **Health watch** | ComfyUI, Ollama and the voice service are checked every 3 minutes; a notice (and a Telegram message, when Telegram is on) when one goes down or comes back. | always on |
+| **Watch folders** | New videos saved in Downloads (InstaDoodle, ToonBee, phone exports) go into the studio's media folder `from-downloads`. Audio you drop in `Music\HQ Inbox` is added to the studio library (not split). Only files saved after the watcher started count; you get a notice. | `WATCH_CLIPS`, `WATCH_MUSIC_FOLDER` |
+| **Song → video** | Tick **Then make videos** on Add vocals (or ask Jarvis): when the song is done it's split and a music video (16:9, lyrics) and Shorts (9:16 and square, captions) are made. | per song |
+| **Book autopilot** | Tick **Autopilot** on New book (or on a book's page): the outline is approved by itself, and a finished book gets its listing kit and ebook cover; you're told it's ready for KDP. | per book |
+| **Vault inbox** | Any vault note tagged `#hq/task` (in the text or front matter tags) becomes a card; an edited note makes a new card. A note in `Plays/Ideas/` becomes a new play (a screenplay if it mentions a film, TV or a screenplay). Notes are only read. | `VAULT_INBOX` |
+| **Codex nightly** | Lines like `- [ ] my-project: fix the failing tests` in the vault note `HQ/Codex queue.md` run as Codex jobs at night, one after another, each once; a notice and Telegram message list the results. Tick the lines yourself when you're happy. | `CODEX_NIGHTLY=02:30` (off when empty) |
+| **Suggested routines** | On the Routines page: **Morning brief**, **Book niche scout**, **Weekly vault review** and **Weekly content pack**, one click each (to Telegram when it's on). Routines are read-only: they report and write, and never change anything. | per routine |
+
+Nothing here posts or publishes anything, and anything that deletes or overwrites still asks you.
+`GET /api/automations` shows the health watch, vault inbox and Codex nightly status.
+
 ## Live talk: talk with Jarvis out loud
 
 The **🎙 Live** button (bottom right, on every page) starts a spoken call with Jarvis. It all

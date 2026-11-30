@@ -112,6 +112,10 @@ export interface Book {
   listing?: Listing;
   /** A listing kit was asked for and runs next */
   wantListing?: boolean;
+  /** Autopilot: the outline is approved by itself, and a finished book gets its listing kit and ebook cover */
+  autopilot?: boolean;
+  /** Autopilot finished: listing kit and ebook cover made, and you were told */
+  autopilotDone?: boolean;
 }
 
 export type BookStep =
@@ -195,6 +199,7 @@ export function newBook(input: Record<string, unknown>, now = Date.now()): Book 
   };
   if (typeof input.trim === "string" && input.trim in TRIMS) book.trim = input.trim as Trim;
   if (input.faithful !== undefined) book.faithful = input.faithful !== false;
+  if (input.autopilot === true) book.autopilot = true;
   if (kind === "picture") book.art = { style: str(input.artStyle, 300), characters: "", seed: hash32(uuid) % 2 ** 31, off: input.pictures === false ? true : undefined };
   if (kind === "play") {
     book.play = { format: input.playFormat === "screen" ? "screen" : "stage" };
@@ -246,6 +251,7 @@ export function editBook(book: Book, input: Record<string, unknown>): string | n
     book.brief = str(input.brief, 6000);
   }
   if (typeof input.bible === "string") book.bible = str(input.bible, 20000);
+  if (typeof input.autopilot === "boolean") book.autopilot = input.autopilot || undefined;
   const d = KIND_DEFAULTS[book.kind];
   if (input.chapterWords !== undefined) book.chapterWords = int(input.chapterWords, d.minWords, d.maxWords, book.chapterWords);
   if (input.cover === null || input.cover === "") book.cover = undefined;

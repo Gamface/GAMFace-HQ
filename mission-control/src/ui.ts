@@ -20,6 +20,7 @@ import { BrowserSession, Frame, SEARCH_SITES } from "./hq/browser";
 import { runBrowserAgent } from "./hq/browser-agent";
 import { runToolAgent } from "./hq/tool-agent";
 import { BookVault } from "./hq/book-vault";
+import { Done, HealthWatch, codexChores, nextAt, playIdeas, taskNotes, wantsScreenplay } from "./hq/automations";
 import { LiveSessions, isNoise, liveTurn, type LiveDeps, type LiveEvent } from "./hq/live";
 import { studioTools, writeLyrics } from "./hq/studio-tools";
 import { StreamGuard, redact } from "./hq/guard";
@@ -86,7 +87,7 @@ import { Changes, rootLabel } from "./hq/changes";
 import type { Root } from "./hq/changes";
 import { Workspace, extractFileOps, namedWorkspace, workspaceBlock } from "./hq/workspace";
 import type { PinnedElement } from "./hq/browser";
-import { readFileSync as readFileSyncFs, readdirSync as readdirSyncFs, statSync as statSyncFs } from "node:fs";
+import { existsSync, readFileSync, readFileSync as readFileSyncFs, readdirSync as readdirSyncFs, statSync as statSyncFs } from "node:fs";
 import type { Asset, Brand } from "./hq/assets";
 import { upcoming, parseSchedule, validTimeZone } from "./hq/schedule";
 
@@ -1756,6 +1757,41 @@ const bookModel: BookModel = {
     : {}),
 };
 
+/** Messages you on Telegram (the first allowed chat) when Telegram is on. */
+function tellOwner(text: string) {
+  const chat = [...TELEGRAM_ALLOWED][0];
+  if (telegram && chat) telegram.send(chat, text).catch((e) => hive.log("telegram", "error", String(e)));
+}
+
+/**
+ * Book autopilot: the outline is approved by itself; a finished book asks for its listing kit,
+ * and once that's written the ebook cover is made and you're told it's ready for KDP.
+ */
+function bookAutopilot(book: Book, name: string) {
+  if (book.stage === "review" && book.chapters.length) {
+    book.stage = "writing";
+    book.paused = false;
+    hive.log("writer", "book", `autopilot approved the outline of ${name} (${book.chapters.length} parts)`);
+    return;
+  }
+  if (book.stage !== "done" || book.autopilotDone) return;
+  if (!book.listing) {
+    book.wantListing = true;
+    return;
+  }
+  book.autopilotDone = true;
+  makeEbookCover(book)
+    .catch((e) => {
+      hive.log("writer", "error", `autopilot couldn't make the ebook cover for ${name}: ${e instanceof Error ? e.message : e}`);
+      return null;
+    })
+    .then((cover) => {
+      const text = `${name} is ready for KDP: manuscript, listing kit${cover ? " and ebook cover" : ""} are on the Books page (download the KDP files there).`;
+      notices.add("book", `book:${book.id}`, text);
+      tellOwner(`📚 ${text}`);
+    });
+}
+
 async function runBookJob() {
   const next = books.next();
   if (!next) return;
@@ -1771,6 +1807,7 @@ async function runBookJob() {
     book.error = undefined;
     book.failures = 0;
     settle(book);
+    if (book.autopilot) bookAutopilot(book, name);
     if (book.stage === "review") notices.add("book", `book:${book.id}`, `The outline for ${name} is ready: check it on the Books page, then approve it to start writing.`);
     if (book.stage === "done") {
       const words = book.chapters.reduce((n, c) => n + (c.words ?? 0), 0);
@@ -2665,11 +2702,14 @@ app.patch("/api/books/:id", requireToken, (req, res) => {
   const b = bookOr404(req, res);
   if (!b) return;
   const body = (req.body ?? {}) as Record<string, unknown>;
-  const edits = Object.keys(body).filter((k) => k !== "paused");
+  // Pausing and switching autopilot work while a step runs
+  const edits = Object.keys(body).filter((k) => k !== "paused" && k !== "autopilot");
   if (edits.length && isRunning(b)) return res.status(409).json({ error: `Wait for “${bookRun!.label}” to finish, or pause the book first` });
   if (typeof body.cover === "string" && body.cover && !uploads.exists(body.cover)) return res.status(400).json({ error: "Unknown picture: upload it first" });
   const err = editBook(b, body);
   if (err) return res.status(400).json({ error: err });
+  // Autopilot switched on for a book waiting on you (an outline to approve, a finished book)
+  if (body.autopilot === true && !isRunning(b)) bookAutopilot(b, `“${b.title || "Untitled"}”`);
   if (body.paused === true && b.stage !== "done") {
     b.paused = true;
     if (isRunning(b)) bookRun!.controller.abort();
@@ -4634,7 +4674,139 @@ app.post("/api/telegram/send", requireToken, async (req, res) => {
   }
 });
 
+// --- Automations (see hq/automations.ts and README-HQ, Automations) -------------------------
+const automationsDone = new Done(path.join(DATA_DIR, "automations.json"));
+const vaultMounted = () => Boolean(OBSIDIAN_VAULT) && existsSync(path.join(OBSIDIAN_VAULT, "HQ"));
+const autoState = { lastVaultScan: 0, codexNext: null as number | null, codexRunning: false, studioSeen: new Set<string>() };
+
+const healthWatch = new HealthWatch({
+  ollama: async () => (await fetch(`${OLLAMA_BASE_URL}/api/ps`, { signal: AbortSignal.timeout(4000) })).ok,
+  ...(STUDIO_URL ? { comfyui: async () => Boolean(((await studioFetch("/health")) as { comfy?: boolean }).comfy) } : {}),
+  ...(voice ? { voice: async () => Boolean((await voice.health())?.ready) } : {}),
+});
+const SERVICE_NAMES: Record<string, string> = { ollama: "Ollama (Jarvis's models)", comfyui: "ComfyUI (songs, vocals, pictures)", voice: "The voice service (Live talk, voiceovers)" };
+
+async function healthTick() {
+  for (const c of await healthWatch.run()) {
+    const text = c.up ? `${SERVICE_NAMES[c.name] ?? c.name} is back up.` : `${SERVICE_NAMES[c.name] ?? c.name} is down.${c.name === "comfyui" ? " Studio jobs that need it ask the PC to start it, and failed ones run again when it's back." : ""}`;
+    notices.add("health", `health:${c.name}`, text);
+    hive.log("planner", "health", text);
+    tellOwner(`${c.up ? "✅" : "⚠️"} ${text}`);
+  }
+  // Watch folders: what the studio took in from Downloads and the Music folder's HQ Inbox
+  if (!STUDIO_URL) return;
+  const h = (await studioFetch("/health").catch(() => null)) as { watch?: { kind: string; name: string; to?: string; error?: string; at: number }[] } | null;
+  const fresh = (h?.watch ?? []).filter((w) => !autoState.studioSeen.has(`${w.at}:${w.name}`));
+  fresh.forEach((w) => autoState.studioSeen.add(`${w.at}:${w.name}`));
+  const recent = fresh.filter((w) => Date.now() - w.at < 15 * 60_000);
+  const clips = recent.filter((w) => w.kind === "clip");
+  const songs = recent.filter((w) => w.kind === "song");
+  if (clips.length) notices.add("studio", `watch:clips:${clips[0].at}`, `${clips.length} new clip${clips.length > 1 ? "s" : ""} from Downloads ${clips.length > 1 ? "are" : "is"} in the media folder from-downloads: ${clips.map((c) => c.name).join(", ")}.`);
+  if (songs.length) notices.add("studio", `watch:songs:${songs[0].at}`, `Added to the studio from Music/HQ Inbox: ${songs.map((c) => c.name).join(", ")}.`);
+}
+
+/** Vault inbox: #hq/task notes become cards; Plays/Ideas notes become plays. */
+function vaultInboxTick() {
+  if (process.env.VAULT_INBOX === "off" || !vaultMounted()) return;
+  autoState.lastVaultScan = Date.now();
+  for (const n of taskNotes(OBSIDIAN_VAULT)) {
+    const key = `task:${n.path}`;
+    if (automationsDone.get(key) === n.hash) continue;
+    const made = createTask({ prompt: `${n.title}\n\n${n.body}`.slice(0, 20000), title: n.title.slice(0, 200), targetAgent: "auto", source: "api", context: { vaultNote: n.path } });
+    if (!made.task) {
+      hive.log("planner", "vault", `couldn't make a card from ${n.path}: ${JSON.stringify(made.error).slice(0, 160)}`);
+      continue;
+    }
+    automationsDone.set(key, n.hash);
+    notices.add("vault", `vault:${n.path}`, `New card from your vault note “${n.title}” (tagged #hq/task).`);
+    hive.log("planner", "vault", `card from ${n.path}`, made.task.id);
+  }
+  for (const n of playIdeas(OBSIDIAN_VAULT)) {
+    const key = `play:${n.path}`;
+    if (automationsDone.has(key)) continue;
+    const made = newBook({ kind: "play", playFormat: wantsScreenplay(n.body) ? "screen" : "stage", brief: n.body.slice(0, 6000), title: n.title });
+    if ("error" in made) continue;
+    books.save(made);
+    automationsDone.set(key, made.id);
+    notices.add("book", `book:${made.id}`, `New ${made.play?.format === "screen" ? "screenplay" : "play"} “${n.title}” from your vault's Plays/Ideas: the Writer is planning it (Books page).`);
+    hive.log("writer", "book", `play from ${n.path}`);
+  }
+  void pump();
+}
+
+/** Codex nightly: unchecked lines in HQ/Codex queue.md run one after another. */
+async function codexNightly() {
+  if (!CODEX_URL || !vaultMounted() || autoState.codexRunning) return;
+  const file = path.join(OBSIDIAN_VAULT, "HQ", "Codex queue.md");
+  if (!existsSync(file)) return;
+  const chores = codexChores(readFileSync(file, "utf8")).filter((c) => !automationsDone.has(`codex:${c.key}`));
+  if (!chores.length) return;
+  autoState.codexRunning = true;
+  const lines: string[] = [];
+  try {
+    for (const c of chores) {
+      type Job = { id: string; status: string; summary?: string; error?: string };
+      let job: Job;
+      try {
+        job = (await codexFetch("/jobs", { method: "POST", body: { project: c.project, task: c.task } })) as Job;
+      } catch (e) {
+        lines.push(`❌ ${c.project}: ${c.task.slice(0, 80)} (couldn't start: ${e instanceof Error ? e.message : e})`);
+        automationsDone.set(`codex:${c.key}`, "failed to start");
+        continue;
+      }
+      const until = Date.now() + 2 * 3600_000;
+      while (["queued", "running"].includes(job.status) && Date.now() < until) {
+        await new Promise((r) => setTimeout(r, 15_000));
+        job = (await codexFetch(`/jobs/${job.id}`).catch(() => job)) as Job;
+      }
+      automationsDone.set(`codex:${c.key}`, `${job.status} ${job.id}`);
+      lines.push(`${job.status === "done" ? "✅" : "❌"} ${c.project}: ${c.task.slice(0, 80)} (job ${job.id}, ${job.status})`);
+    }
+  } finally {
+    autoState.codexRunning = false;
+  }
+  const text = `Codex nightly ran ${lines.length} job${lines.length > 1 ? "s" : ""}:\n${lines.join("\n")}\nDetails: ask Jarvis for codex.job_status, or see the Codex page. Tick the lines in HQ/Codex queue.md when you're happy.`;
+  notices.add("codex", `codex:nightly:${Date.now()}`, text);
+  tellOwner(`🌙 ${text}`);
+}
+
+function scheduleCodexNightly() {
+  const at = process.env.CODEX_NIGHTLY ? nextAt(process.env.CODEX_NIGHTLY) : null;
+  autoState.codexNext = at;
+  if (!at) return;
+  setTimeout(
+    () => {
+      void codexNightly().finally(scheduleCodexNightly);
+    },
+    Math.min(at - Date.now(), 2 ** 31 - 1),
+  );
+}
+
+function startAutomations() {
+  setTimeout(() => void healthTick().catch(() => {}), 20_000);
+  setInterval(() => void healthTick().catch(() => {}), 3 * 60_000);
+  setTimeout(vaultInboxTick, 30_000);
+  setInterval(() => {
+    try {
+      vaultInboxTick();
+    } catch (e) {
+      hive.log("planner", "error", `vault inbox: ${e instanceof Error ? e.message : e}`);
+    }
+  }, 5 * 60_000);
+  scheduleCodexNightly();
+}
+
+app.get("/api/automations", (_req, res) => {
+  res.json({
+    health: healthWatch.status(),
+    vaultInbox: { on: process.env.VAULT_INBOX !== "off" && vaultMounted(), lastScan: autoState.lastVaultScan || null },
+    codexNightly: { at: process.env.CODEX_NIGHTLY || null, next: autoState.codexNext, running: autoState.codexRunning, on: Boolean(CODEX_URL && process.env.CODEX_NIGHTLY) },
+    booksInVault: bookVault.enabled(),
+  });
+});
+
 async function start() {
+  startAutomations();
   if (brainEnabled()) {
     brain = await startBrain({
       dataDir: DATA_DIR,

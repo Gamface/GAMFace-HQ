@@ -238,6 +238,7 @@ function NewBook({ onMade, onCancel, pictures, initial }: { onMade: (id: string)
   const [pending, setPending] = useState<PendingSource[]>([]);
   const [faithful, setFaithful] = useState(true);
   const [usePictures, setUsePictures] = useState(true);
+  const [autopilot, setAutopilot] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
@@ -250,7 +251,7 @@ function NewBook({ onMade, onCancel, pictures, initial }: { onMade: (id: string)
     setError(null);
     try {
       // With sources, the book waits (paused) until they're all in
-      const b = await send<Book>("POST", "/api/books", { ...f, kind, project: proj.target, start: pending.length === 0, faithful, pictures: usePictures });
+      const b = await send<Book>("POST", "/api/books", { ...f, kind, project: proj.target, start: pending.length === 0, faithful, pictures: usePictures, autopilot });
       const failed: string[] = [];
       for (const s of pending) {
         setBusy(`Adding ${pendingName(s)}…`);
@@ -431,8 +432,14 @@ function NewBook({ onMade, onCancel, pictures, initial }: { onMade: (id: string)
       <p className="text-xs text-slate-500">
         {kind === "puzzle"
           ? "Puzzles are built and checked in code, so each has exactly one answer. The Writer writes the stories and never sees the answers."
-          : "The Writer plans first and nothing is written until you've checked and approved the outline."}
+          : autopilot
+            ? "Autopilot: the Writer plans, approves its own outline, writes the whole book, then makes the listing kit and the ebook cover. You're told when it's ready for KDP."
+            : "The Writer plans first and nothing is written until you've checked and approved the outline."}
       </p>
+      <label className="flex items-start gap-2 text-xs text-slate-400">
+        <input type="checkbox" checked={autopilot} onChange={(e) => setAutopilot(e.target.checked)} className="mt-0.5" />
+        <span>Autopilot: don't wait for me to approve the outline; finish with the listing kit and ebook cover, ready for KDP.</span>
+      </label>
       {error && <p className="text-xs text-rose-300">{error}</p>}
       <div className="flex items-center gap-2">
         <button disabled={Boolean(busy) || f.brief.trim().length < 10} onClick={() => void create()} className={primary}>
@@ -854,6 +861,10 @@ function BookView({ id, meta, onGone, onChanged }: { id: string; meta: ListReply
             </button>
           )}
           <CoverOptions book={book} act={act} />
+          <label className="flex items-center gap-2 text-[11px] text-slate-400 pt-1" title="Approves the outline by itself; a finished book gets its listing kit and ebook cover, and you're told it's ready for KDP">
+            <input type="checkbox" checked={Boolean(book.autopilot)} onChange={(e) => void act(() => send<Book>("PATCH", `/api/books/${book.id}`, { autopilot: e.target.checked }))} />
+            Autopilot (to KDP-ready by itself)
+          </label>
         </div>
       </div>
 

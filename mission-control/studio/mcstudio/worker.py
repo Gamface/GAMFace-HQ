@@ -12,7 +12,7 @@ import time
 import traceback
 from pathlib import Path
 
-from . import analyze, audio, daw, karaoke, pictures, separate, sheet, videojobs
+from . import analyze, audio, automate, daw, karaoke, pictures, separate, sheet, videojobs
 from .js import context as js_context
 from .comfy import STEM_NODE, STEMS, UPSCALE_DOWNLOAD, Comfy, ComfyError, audio_files, edit_workflow, image_files, song_workflow, split_workflow, upscale_workflow
 from .store import DATA, Jobs, Library, slug
@@ -36,12 +36,17 @@ class Worker:
         js_context.library, js_context.comfy, js_context.voice_url = library, comfy, voice_url
         self.wake = threading.Event()
         self.thread = threading.Thread(target=self.loop, daemon=True)
+        # Watch folders and auto-retry run between jobs (see automate.py)
+        self.watcher: automate.Watcher | None = None
+        self.last_chores = 0.0
+        self.last_scan = 0.0
 
     def start(self) -> None:
         self.thread.start()
 
     def loop(self) -> None:
         while True:
+            self.chores()
             job = self.jobs.next_queued()
             if job is None:
                 self.wake.wait(5)
@@ -49,21 +54,60 @@ class Worker:
                 continue
             self.run(job)
 
+    def chores(self, now: float | None = None) -> None:
+        """Between jobs: retry what failed for want of ComfyUI, and take in new files."""
+        now = now or time.time()
+        try:
+            if now - self.last_chores >= 30:
+                self.last_chores = now
+                for new in automate.auto_retry(self.jobs, self.comfy):
+                    print(f"Auto-retry: {new['title']} (ComfyUI is back)", flush=True)
+            if now - self.last_scan >= 60:
+                self.last_scan = now
+                if self.watcher is None:
+                    self.watcher = automate.Watcher(self.data, self.library, save_upload)
+                for got in self.watcher.scan():
+                    print(f"Watch folders: {got}", flush=True)
+        except Exception:  # noqa: BLE001 - a chore never stops the worker
+            traceback.print_exc()
+
     def run(self, job: dict) -> None:
         self.jobs.update(job, status="running", startedAt=int(time.time() * 1000), progress="starting")
         try:
+            if automate.needs_comfy(job):
+                automate.ensure_comfy(self.comfy, self.data, lambda t: self.progress(job, t))
             if job["type"] in videojobs.VIDEO_KINDS:
                 result = videojobs.run(job["type"], job["params"], self.data, lambda t: self.progress(job, t))
             else:
                 result = getattr(self, f"do_{job['type']}")(job, **job["params"])
             self.jobs.update(job, status="done", progress="", result=result, finishedAt=int(time.time() * 1000))
+            if job["type"] == "vocals" and job["params"].get("then_videos") and isinstance(result, dict) and result.get("song"):
+                self.queue_videos(result["song"])
         except InterruptedError:
             self.jobs.update(job, status="cancelled", progress="", finishedAt=int(time.time() * 1000))
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
-            self.jobs.update(job, status="failed", progress="", error=str(e)[:600], finishedAt=int(time.time() * 1000))
+            later = automate.not_running(e)
+            self.jobs.update(
+                job,
+                status="failed",
+                progress="",
+                error=(str(e)[:520] + (" It runs again by itself when ComfyUI is back." if later and not job.get("autoRetry") else ""))[:600],
+                finishedAt=int(time.time() * 1000),
+                waitingFor="comfy" if later and not job.get("autoRetry") else None,
+            )
         finally:
             self.jobs.cancelled.discard(job["id"])
+
+    def queue_videos(self, song: str) -> list[dict]:
+        """Song to video: after Add vocals, split the new song, then a music video and Shorts."""
+        meta = self.library.get(song) or {}
+        title = str(meta.get("title") or "Song")
+        made = [self.jobs.add("split", {"song": song}, f"Split: {title}")] if meta.get("status") != "ready" else []
+        made.append(self.jobs.add("music_video", {"song": song, "style": "stems", "aspect": "16:9", "lyrics": True, "title": title}, job_title("music_video", {"song": song}, self.library)))
+        made.append(self.jobs.add("shorts", {"song": song, "platforms": ["shorts", "square"], "length": 30, "caption": "auto"}, job_title("shorts", {"song": song}, self.library)))
+        self.wake.set()
+        return made
 
     # --- helpers -------------------------------------------------------------------------
 

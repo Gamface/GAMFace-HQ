@@ -27,6 +27,10 @@ services:
       OBSIDIAN_VAULT: /vault
       # Books and plays are written into the vault's Books/ and Plays/ folders; "off" stops it
       VAULT_BOOKS: ${VAULT_BOOKS:-on}
+      # Notes tagged #hq/task become cards, Plays/Ideas notes become plays; "off" stops it
+      VAULT_INBOX: ${VAULT_INBOX:-on}
+      # Run the unchecked lines of the vault note HQ/Codex queue.md at this time each night (e.g. 02:30); empty = off
+      CODEX_NIGHTLY: ${CODEX_NIGHTLY:-}
       # Real browsing for the browser agent (live view in the dashboard's Browser tab)
       BROWSER_CDP_URL: http://browser:9222
       BROWSER_MAX_STEPS: ${BROWSER_MAX_STEPS:-10}
@@ -184,6 +188,12 @@ services:
       VOICE_URL: http://voice:3030
       # librosa (tempo and key) caches its compiled code here: the studio user can't write to site-packages
       NUMBA_CACHE_DIR: /tmp/numba-cache
+      # Automations: new Downloads videos go to the media folder from-downloads; new audio in the
+      # Music folder's "HQ Inbox" goes to the library ("off" stops either); how long a job waits for
+      # ComfyUI to start (scripts/setup-comfy-autostart.sh)
+      WATCH_CLIPS: ${WATCH_CLIPS:-on}
+      WATCH_MUSIC_FOLDER: ${WATCH_MUSIC_FOLDER:-HQ Inbox}
+      COMFY_START_WAIT: ${COMFY_START_WAIT:-150}
       # Free stock photos and clips for themed music videos (pexels.com/api, pixabay.com/api/docs)
       PEXELS_API_KEY: ${PEXELS_API_KEY:-}
       PIXABAY_API_KEY: ${PIXABAY_API_KEY:-}

@@ -286,6 +286,7 @@ export function studioTools(opts: {
             style: { type: "string", description: "voice and delivery, e.g. 'female soul singer' or 'male rapper, aggressive'" },
             strength: { type: "number", description: "0.3-0.8: how freely ACE-Step reworks the track around the vocals (default 0.55)" },
             language: { type: "string", description: "language code, default en" },
+            then_videos: { type: "boolean", description: "when the song is done, also make a music video and Shorts from it (default false)" },
             over_original: { type: "boolean", description: "only when the user insists the music stays exactly theirs: the vocals are split out of ACE-Step's take and laid over the original (rougher voice, can drift off the beat). Default false: ACE-Step's whole take" },
           },
           required: ["song"],
@@ -303,6 +304,7 @@ export function studioTools(opts: {
             ...(num(a.strength) !== undefined ? { strength: num(a.strength) } : {}),
             language: str(a.language, 8) || "en",
             ...(a.over_original === true ? { over_original: true } : {}),
+            ...(a.then_videos === true ? { then_videos: true } : {}),
           });
           return { text: `Started "${job.title}" (job ${job.id}). It takes a few minutes; the finished song appears on the Studio page and in the library as "${song.title} (vocals)".\n\nLyrics used:\n${lyrics}` };
         },

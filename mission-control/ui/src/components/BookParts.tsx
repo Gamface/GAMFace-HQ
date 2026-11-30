@@ -83,6 +83,7 @@ export interface Book {
   art?: { style: string; characters: string; seed: number; off?: boolean };
   puzzle?: { type: "logic" | "mystery" | "wordsearch" | "sudoku"; difficulty: "easy" | "medium" | "hard" };
   play?: { format: "stage" | "screen" };
+  autopilot?: boolean;
   /** Where the book is written in the vault (Books/<Title> or Plays/<Title>), when the vault is there */
   vaultPath?: string | null;
   trim?: string;

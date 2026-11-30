@@ -94,6 +94,9 @@ def health() -> dict:
         "sharedFolders": [r[0] for r in imports.roots()],
         # 4x upscaling needs an upscale model in ComfyUI
         "upscaleModels": comfy.options("UpscaleModelLoader", "model_name") if up else [],
+        # Watch folders: what was taken in lately (the harness turns these into notices)
+        "watch": (worker.watcher.state.get("recent", [])[-10:] if worker.watcher else []),
+        "waitingForComfy": sum(1 for j in jobs.items if j.get("waitingFor") == "comfy"),
     }
     health_cache.update(at=time.time(), value=value)
     return value
@@ -366,7 +369,7 @@ class Handler(BaseHTTPRequestHandler):
 ALLOWED = {
     "split": {"song"},
     "song": {"prompt", "title", "lyrics", "seconds", "bpm", "key", "timesig", "language", "seed", "split"},
-    "vocals": {"song", "lyrics", "prompt", "strength", "language", "seed", "title", "vocal_level", "split", "over_original"},
+    "vocals": {"song", "lyrics", "prompt", "strength", "language", "seed", "title", "vocal_level", "split", "over_original", "then_videos"},
     "practice": {"song", "gains", "speed", "semitones", "start", "end"},
     "karaoke": {"song", "semitones", "lyrics", "keep_backing_vocals"},
     "sheet": {"song", "parts"},

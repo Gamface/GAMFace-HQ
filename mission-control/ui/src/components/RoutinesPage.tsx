@@ -276,6 +276,49 @@ function ProjectPicker({ value, onChange }: { value: string; onChange: (v: strin
   );
 }
 
+/** Ready-made routines: one click adds one (edit it afterwards like any other). */
+const SUGGESTED: { name: string; what: string; schedule: string; targetAgent: string; prompt: string; allowedSites?: string[] }[] = [
+  {
+    name: "Morning brief",
+    what: "What finished, what failed and why, and what each book is waiting for",
+    schedule: "weekdays at 7:30am",
+    targetAgent: "tools",
+    prompt:
+      "Morning brief. Use your read-only tools: studio.job_status for studio jobs, books.list_books for books, codex.job_status for Codex jobs. " +
+      "Report in short lines: what finished since yesterday, what failed and why (and whether it will retry by itself), each book in progress and what it's waiting for. Under 150 words, no preamble.",
+  },
+  {
+    name: "Book niche scout",
+    what: "3 Amazon Kindle niches with competition and a book idea for each",
+    schedule: "every monday at 9am",
+    targetAgent: "browser",
+    allowedSites: ["amazon.com"],
+    prompt:
+      "Find 3 under-served Amazon Kindle niches for the kinds of books I make (cozy mysteries, children's picture books, puzzle books, plays). For each: the search phrase buyers use, 3 competing titles with price and number of reviews, " +
+      "and a book idea that would stand out (title, one-sentence brief, kind of book). End with the one you'd pick and why.",
+  },
+  {
+    name: "Weekly vault review",
+    what: "Open to-dos and ideas in your notes worth turning into #hq/task cards",
+    schedule: "every sunday at 6pm",
+    targetAgent: "file",
+    prompt:
+      "Look through the notes in my vault that changed this week. List: open to-dos, ideas worth turning into HQ work (I tag a note #hq/task to make it a card, or put a play idea in Plays/Ideas), " +
+      "and notes that repeat or contradict each other. Short lines, grouped, with the note names.",
+  },
+  {
+    name: "Weekly content pack",
+    what: "A song idea with lyrics, 3 Shorts scripts and a book promo post",
+    schedule: "every monday at 8am",
+    targetAgent: "planner",
+    prompt:
+      "Theme of the week: something timely for my audience (change this line to set it). Write, ready to paste: " +
+      "1) a song idea: title, style tags for ACE-Step and full lyrics with [Verse] and [Chorus] tags; " +
+      "2) three 30-second Shorts scripts (hook in the first 2 seconds, one idea each, a call to action); " +
+      "3) a short promo post for my latest book. Plain text, clear headings, no hashtag walls.",
+  },
+];
+
 export default function RoutinesPage() {
   const proj = useProjects();
   const [data, setData] = useState<Reply | null>(null);
@@ -345,6 +388,42 @@ export default function RoutinesPage() {
         {message && <p className="text-xs text-emerald-300 mt-2">{message}</p>}
         {error && <p className="text-xs text-rose-300 mt-2">{error}</p>}
       </section>
+
+      {SUGGESTED.some((x) => !data.routines.some((r) => r.name === x.name)) && editing === null && (
+        <section className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2">
+          <h3 className="text-xs font-semibold text-slate-300">Suggested routines</h3>
+          {SUGGESTED.filter((x) => !data.routines.some((r) => r.name === x.name)).map((x) => (
+            <div key={x.name} className="flex items-center gap-3 text-xs">
+              <div className="flex-1 min-w-0">
+                <span className="text-slate-200">{x.name}</span> <span className="text-slate-500">· {x.schedule}</span>
+                <p className="text-[11px] text-slate-500 truncate">{x.what}</p>
+              </div>
+              <button
+                onClick={() =>
+                  void act(
+                    () =>
+                      send("POST", "/api/routines", {
+                        name: x.name,
+                        prompt: x.prompt,
+                        schedule: x.schedule,
+                        timezone: BROWSER_TZ,
+                        targetAgent: x.targetAgent,
+                        deliverTo: data.deliveries.telegram ? "telegram" : "dashboard",
+                        allowedSites: x.allowedSites ?? [],
+                        enabled: true,
+                        project: proj.target ?? null,
+                      }),
+                    `Added “${x.name}” (${x.schedule}${data.deliveries.telegram ? ", to Telegram" : ""}). Edit it below to change the time or wording.`,
+                  )
+                }
+                className="px-3 py-1 rounded-md border border-slate-700 text-slate-200 hover:bg-slate-800 shrink-0"
+              >
+                Add
+              </button>
+            </div>
+          ))}
+        </section>
+      )}
 
       {editing === "new" && (
         <RoutineForm
