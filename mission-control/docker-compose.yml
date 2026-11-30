@@ -25,6 +25,8 @@ services:
       TELEGRAM_ALLOWED_CHAT_IDS: ${TELEGRAM_ALLOWED_CHAT_IDS:-}
       # Your Obsidian vault (mounted below)
       OBSIDIAN_VAULT: /vault
+      # Books and plays are written into the vault's Books/ and Plays/ folders; "off" stops it
+      VAULT_BOOKS: ${VAULT_BOOKS:-on}
       # Real browsing for the browser agent (live view in the dashboard's Browser tab)
       BROWSER_CDP_URL: http://browser:9222
       BROWSER_MAX_STEPS: ${BROWSER_MAX_STEPS:-10}

@@ -239,8 +239,8 @@ export interface Listing {
   at: number;
 }
 
-export function listingPrompt(book: { title: string; subtitle?: string; kind: string; brief: string; genre: string; audience: string; bible: string; chapters: { title: string }[] }): ChatMessage[] {
-  const kind = book.kind === "novel" ? "novel" : book.kind === "picture" ? "children's picture book" : book.kind === "puzzle" ? "puzzle book" : "nonfiction book";
+export function listingPrompt(book: { title: string; subtitle?: string; kind: string; play?: { format: string }; brief: string; genre: string; audience: string; bible: string; chapters: { title: string }[] }): ChatMessage[] {
+  const kind = book.kind === "novel" ? "novel" : book.kind === "play" ? (book.play?.format === "screen" ? "screenplay" : "stage play") : book.kind === "picture" ? "children's picture book" : book.kind === "puzzle" ? "puzzle book" : "nonfiction book";
   return [
     { role: "system", content: "You write Amazon book listings that sell honestly: specific, benefit-led, no hype words like 'masterpiece', no made-up reviews, awards or bestseller claims. Reply with JSON only." },
     {
@@ -250,7 +250,7 @@ export function listingPrompt(book: { title: string; subtitle?: string; kind: st
         (book.genre ? `Genre/topic: ${book.genre}\n` : "") +
         (book.audience ? `Audience: ${book.audience}\n` : "") +
         `Plan:\n${book.bible.slice(0, 3000)}\nChapters: ${book.chapters.map((c) => c.title).join("; ").slice(0, 1500)}\n\n` +
-        `Write the listing as {"description": "150–300 words of simple HTML using only <p>, <b>, <i>, <ul>, <li>: a hook, what the reader gets, who it's for${book.kind === "novel" ? " (no spoilers past the first act)" : ""}", ` +
+        `Write the listing as {"description": "150–300 words of simple HTML using only <p>, <b>, <i>, <ul>, <li>: a hook, what the reader gets, who it's for${book.kind === "novel" || book.kind === "play" ? " (no spoilers past the first act)" : ""}", ` +
         `"backCover": "80–130 words of plain text for the back cover", "keywords": ["7 search phrases a buyer would type, 2–5 words each, not repeating the title or using other authors' names or 'free'/'bestseller'"], ` +
         `"categories": ["3 Amazon browse paths like Fiction › Mystery › Cozy"], "subtitle": "a searchable subtitle if the book has none, else empty"${book.kind === "picture" ? ', "ageRange": "e.g. 3–6"' : ""}}`,
     },

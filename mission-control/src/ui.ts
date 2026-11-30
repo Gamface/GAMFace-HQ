@@ -19,6 +19,7 @@ import {
 import { BrowserSession, Frame, SEARCH_SITES } from "./hq/browser";
 import { runBrowserAgent } from "./hq/browser-agent";
 import { runToolAgent } from "./hq/tool-agent";
+import { BookVault } from "./hq/book-vault";
 import { LiveSessions, isNoise, liveTurn, type LiveDeps, type LiveEvent } from "./hq/live";
 import { studioTools, writeLyrics } from "./hq/studio-tools";
 import { StreamGuard, redact } from "./hq/guard";
@@ -1707,6 +1708,22 @@ async function runBackgroundJob() {
 // One model call at a time, between cards: a card that arrives while a chapter is being
 // written waits for that chapter, never for the whole book. See src/hq/books.ts.
 const books = new BookStore(path.join(DATA_DIR, "books"));
+// Books and plays are also written into the vault as Markdown (Books/<Title>/, Plays/<Title>/),
+// a few seconds after each change; VAULT_BOOKS=off turns it off. See hq/book-vault.ts.
+const bookVault = new BookVault(process.env.VAULT_BOOKS === "off" ? "" : OBSIDIAN_VAULT, {
+  mapFile: path.join(DATA_DIR, "books-vault.json"),
+  cover: (b) => {
+    const c = bookCover(b);
+    return c ? { data: c.data, ext: c.mime.split("/")[1].replace("jpeg", "jpg") } : undefined;
+  },
+  log: (line) => hive.log("writer", "vault", line),
+});
+books.onSave = (b) => bookVault.schedule(b);
+setTimeout(() => {
+  if (!bookVault.enabled()) return;
+  const r = bookVault.writeAll(books.list());
+  console.log(`Vault: ${r.written} books and plays written to Books/ and Plays/${r.failed.length ? `; failed: ${r.failed.join("; ")}` : ""}`);
+}, 8000);
 const BOOK_STEP_TIMEOUT_MS = Number(process.env.BOOK_STEP_TIMEOUT_MS) || 30 * 60_000;
 /** The book step running now, and what the model has written so far (shown live on the Books page) */
 let bookRun: { id: string; step: BookStep; label: string; controller: AbortController; text: string; startedAt: number } | null = null;
@@ -2578,6 +2595,7 @@ function bookView(b: Book) {
   const step = nextStep(b);
   return {
     ...bookDetail(b),
+    vaultPath: bookVault.enabled() ? bookVault.where(b) : null,
     next: step ? describeStep(b, step) : null,
     running: run ? { label: run.label, step: run.step, text: run.text.slice(-8000), startedAt: run.startedAt } : null,
   };
@@ -2618,7 +2636,14 @@ app.get("/api/books", (req, res) => {
     pdf: Boolean(BROWSER_CDP_URL),
     pictures: Boolean(tools),
     trims: Object.keys(TRIMS).filter((t) => t !== "letter"),
+    vault: bookVault.enabled(),
   });
+});
+
+// Writes every book and play into the vault now (they're also written after each change)
+app.post("/api/books/vault", requireToken, (_req, res) => {
+  if (!bookVault.enabled()) return res.status(400).json({ error: "The vault isn't there (VAULT_DIR in .env, and is the NAS mounted?), or VAULT_BOOKS=off" });
+  res.json(bookVault.writeAll(books.list()));
 });
 
 app.get("/api/books/:id", (req, res) => {
@@ -2863,7 +2888,7 @@ async function makeEbookCover(b: Book): Promise<{ name: string; url: string; not
   const firstPicture = b.kind === "picture" ? b.chapters.find((c) => c.image)?.image : undefined;
   const picBuf = front?.data ?? (firstPicture ? files.read(firstPicture) : null);
   const image = front ? `data:${front.mime};base64,${front.data.toString("base64")}` : firstPicture ? (bookImageUri(firstPicture) ?? undefined) : undefined;
-  const svg = ebookCoverSvg({ title: b.title || "Untitled", subtitle: b.subtitle, author: b.author, blurb: "", image, palette: b.coverColors, finished: Boolean(front && b.coverHasText), serif: b.kind === "novel" || b.kind === "ebook" });
+  const svg = ebookCoverSvg({ title: b.title || "Untitled", subtitle: b.subtitle, author: b.author, blurb: "", image, palette: b.coverColors, finished: Boolean(front && b.coverHasText), serif: b.kind === "novel" || b.kind === "ebook" || b.kind === "play" });
   const png = (await studioFetch("/pictures/svg", { method: "POST", body: { svg, title: `${b.title || "book"}-ebook-cover` } })) as { file: string };
   const jpg = (await studioFetch("/pictures/convert", { method: "POST", body: { picture: png.file, to: "jpg" } })) as { file: string; preview?: string };
   const r = await fetch(`${STUDIO_URL}/files/${jpg.file.split("/").map(encodeURIComponent).join("/")}`, { signal: AbortSignal.timeout(60_000) });

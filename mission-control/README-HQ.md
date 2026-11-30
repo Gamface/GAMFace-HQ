@@ -384,7 +384,26 @@ projects so you can review or undo what Codex changed. If jobs fail with sandbox
 `CODEX_SANDBOX=danger-full-access` in `.env`: the container itself, with only `~/code` in it, is
 then the boundary. Tests: `docker compose run --rm codex node --test test.mjs`.
 
-## Books: novels, ebooks, picture books and puzzle books
+## Books: novels, ebooks, picture books, puzzle books and plays
+
+**Plays.** Pick **Play / screenplay** on New book, then a **stage play** (12 scenes of about
+1,500 words: dialogue as `**NAME:** line`, stage directions in italics) or a **screenplay**
+(30 scenes of about 700 words, roughly a feature: `**INT. KITCHEN — NIGHT**` scene headings,
+present-tense action, dialogue). The Writer plans a story bible with the cast, settings and
+act structure, outlines the scenes for you to edit and approve, then writes them one at a time,
+like a novel. Exports (Markdown, EPUB, PDF, KDP) work the same, with "Scene 1: …" headings.
+
+**In your vault.** Every book and play is also written as Markdown into your vault (the NAS), a
+few seconds after each change: `Books/<Title>/` or `Plays/<Title>/`, with `<Title>.md` (the
+manuscript, with front matter: kind, status, words, `hq_id`), `<Title> - Plan.md` (the brief,
+story bible and outline) and `cover.png` when there is one. Renaming a book moves its folder.
+They're readable in Obsidian and go to the NAS and the vault's GitHub backup. Edit books in HQ:
+the vault copy is replaced when the book changes. Deleting a book in HQ leaves its vault copy.
+Each book's page shows where it is; **Save all to vault** on the Books list writes them all now
+(HQ also does this when it starts). Only a mounted vault (one with its `HQ` folder) is written
+to; `VAULT_BOOKS=off` in `.env` turns this off. These folders are outside `HQ/`, so the brain
+doesn't load whole manuscripts as canon.
+
 
 The **Books** page (book icon) makes whole books: novels, nonfiction ebooks, children's
 picture books and puzzle books. They can be written from a short brief or **repurposed

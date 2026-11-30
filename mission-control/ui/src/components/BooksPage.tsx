@@ -33,6 +33,7 @@ interface ListReply {
   pdf: boolean;
   pictures: boolean;
   trims: string[];
+  vault?: boolean;
 }
 
 function stageText(b: { stage: Stage; paused?: boolean; running?: unknown; error?: string }): { text: string; tone: string } {
@@ -46,7 +47,7 @@ function stageText(b: { stage: Stage; paused?: boolean; running?: unknown; error
   }[b.stage];
 }
 
-const unitOf = (k: Kind) => (k === "picture" ? "page" : k === "puzzle" ? "puzzle" : "chapter");
+const unitOf = (k: Kind) => (k === "picture" ? "page" : k === "puzzle" ? "puzzle" : k === "play" ? "scene" : "chapter");
 
 function Progress({ value, max }: { value: number; max: number }) {
   const pct = max ? Math.min(100, Math.round((value / max) * 100)) : 0;
@@ -205,6 +206,7 @@ const KIND_DEFAULTS: Record<Kind, { count: number; words: number }> = {
   ebook: { count: 10, words: 1500 },
   picture: { count: 14, words: 40 },
   puzzle: { count: 20, words: 250 },
+  play: { count: 12, words: 1500 },
 };
 
 const PLACEHOLDER: Record<Kind, string> = {
@@ -212,6 +214,7 @@ const PLACEHOLDER: Record<Kind, string> = {
   ebook: "A practical guide for complete beginners to bake their first sourdough loaf at home, from starter to slicing, with a weekly schedule…",
   picture: "A shy hedgehog called Pip is scared of the dark, until the fireflies in the garden show him the night is full of friends. For ages 3–6, about bravery.",
   puzzle: "Cosy murder mysteries in a 1920s seaside hotel, solved by a retired cook with a sharp eye for detail.",
+  play: "Two estranged sisters spend one night clearing out their late father's barbershop and find the letters he never sent. A one-set drama with humour.",
 };
 
 function NewBook({ onMade, onCancel, pictures, initial }: { onMade: (id: string) => void; onCancel: () => void; pictures: boolean; initial?: Concept | null }) {
@@ -230,6 +233,7 @@ function NewBook({ onMade, onCancel, pictures, initial }: { onMade: (id: string)
     artStyle: "",
     puzzleType: "mystery",
     difficulty: "medium",
+    playFormat: "stage",
   });
   const [pending, setPending] = useState<PendingSource[]>([]);
   const [faithful, setFaithful] = useState(true);
@@ -264,16 +268,16 @@ function NewBook({ onMade, onCancel, pictures, initial }: { onMade: (id: string)
       setBusy(null);
     }
   };
-  const fiction = kind === "novel" || kind === "picture";
+  const fiction = kind === "novel" || kind === "picture" || kind === "play";
   const unit = unitOf(kind);
   return (
     <div className="max-w-2xl space-y-3">
       <h2 className="text-lg font-semibold text-slate-100">New book</h2>
       {initial && <p className="text-xs text-cyan-300">From your niche research: “{initial.title}”. Adjust anything, then start planning.</p>}
       <div className="flex flex-wrap gap-2">
-        {(["novel", "ebook", "picture", "puzzle"] as const).map((k) => (
+        {(["novel", "ebook", "picture", "puzzle", "play"] as const).map((k) => (
           <button key={k} onClick={() => pick(k)} className={`${btn} border ${kind === k ? "border-cyan-600 bg-cyan-950 text-cyan-300" : "border-slate-700 text-slate-400 hover:bg-slate-800"}`}>
-            {{ novel: "Novel / fiction", ebook: "Ebook / nonfiction", picture: "Children's picture book", puzzle: "Puzzle / mystery book" }[k]}
+            {{ novel: "Novel / fiction", ebook: "Ebook / nonfiction", picture: "Children's picture book", puzzle: "Puzzle / mystery book", play: "Play / screenplay" }[k]}
           </button>
         ))}
       </div>
@@ -282,6 +286,22 @@ function NewBook({ onMade, onCancel, pictures, initial }: { onMade: (id: string)
         <textarea value={f.brief} onChange={(e) => set("brief", e.target.value)} rows={4} maxLength={6000} className={`${input} mt-1`} placeholder={PLACEHOLDER[kind]} />
       </label>
 
+      {kind === "play" && (
+        <label className="block text-xs text-slate-400">
+          Kind of script
+          <select
+            value={f.playFormat}
+            onChange={(e) => {
+              const screen = e.target.value === "screen";
+              setF((x) => ({ ...x, playFormat: e.target.value, chapterCount: screen ? 30 : 12, chapterWords: screen ? 700 : 1500 }));
+            }}
+            className={`${input} mt-1`}
+          >
+            <option value="stage">Stage play (dialogue and stage directions, scene by scene)</option>
+            <option value="screen">Screenplay (INT./EXT. scene headings, action and dialogue)</option>
+          </select>
+        </label>
+      )}
       {kind === "puzzle" && (
         <div className="flex flex-wrap gap-3">
           <label className="text-xs text-slate-400">
@@ -359,13 +379,13 @@ function NewBook({ onMade, onCancel, pictures, initial }: { onMade: (id: string)
             onChange={(e) => set("style", e.target.value)}
             maxLength={1000}
             className={`${input} mt-1`}
-            placeholder={kind === "novel" ? "First person, present tense, wry and atmospheric, short chapters that end on hooks" : kind === "puzzle" ? "Witty, a little gothic, each story about one page" : "Friendly and encouraging, plain English, a checklist at the end of each chapter"}
+            placeholder={kind === "play" ? "Sharp, funny dialogue that turns serious; few stage directions; one set" : kind === "novel" ? "First person, present tense, wry and atmospheric, short chapters that end on hooks" : kind === "puzzle" ? "Witty, a little gothic, each story about one page" : "Friendly and encouraging, plain English, a checklist at the end of each chapter"}
           />
         </label>
       )}
       <div className="flex flex-wrap items-end gap-3">
         <label className="text-xs text-slate-400">
-          {unit === "page" ? "Pages" : unit === "puzzle" ? "Puzzles" : "Chapters"}
+          {unit === "page" ? "Pages" : unit === "puzzle" ? "Puzzles" : unit === "scene" ? "Scenes" : "Chapters"}
           <input type="number" min={1} max={60} value={f.chapterCount} onChange={(e) => set("chapterCount", Number(e.target.value))} className={`${input} mt-1 w-24`} />
         </label>
         <label className="text-xs text-slate-400">
@@ -560,7 +580,7 @@ function ChapterRow({ book, ch, i, busy, onChange }: { book: Book; ch: Chapter; 
         <div className="pl-9 pr-1 pb-3 space-y-2">
           {picture && ch.image && <img src={fileUrl(ch.image)} alt={ch.beats} className="max-h-80 rounded border border-slate-800" />}
           <p className="text-xs text-slate-400">
-            <span className="text-slate-500">{picture ? "Picture" : book.kind === "novel" ? "Beats" : book.kind === "puzzle" ? "Scene" : "Covers"}:</span> {ch.beats || "—"}
+            <span className="text-slate-500">{picture ? "Picture" : book.kind === "novel" || book.kind === "play" ? "Beats" : book.kind === "puzzle" ? "Scene" : "Covers"}:</span> {ch.beats || "—"}
           </p>
           {ch.note && <p className="text-xs text-amber-300">Your note: {ch.note}</p>}
           {editing ? (
@@ -811,7 +831,8 @@ function BookView({ id, meta, onGone, onChanged }: { id: string; meta: ListReply
           {book.subtitle && <p className="text-sm text-slate-400 italic">{book.subtitle}</p>}
           <p className="text-xs text-slate-500">
             {KIND_LABEL[book.kind]}
-            {book.puzzle ? ` (${{ logic: "logic grids", mystery: "whodunits", wordsearch: "word searches", sudoku: "sudoku" }[book.puzzle.type]}, ${book.puzzle.difficulty})` : ""} · by {book.author} ·{" "}
+            {book.puzzle ? ` (${{ logic: "logic grids", mystery: "whodunits", wordsearch: "word searches", sudoku: "sudoku" }[book.puzzle.type]}, ${book.puzzle.difficulty})` : ""}
+            {book.play ? ` (${book.play.format === "screen" ? "screenplay" : "stage play"})` : ""} · by {book.author} ·{" "}
             {book.kind === "picture"
               ? `${book.chapters.filter((c) => c.image).length} of ${book.chapterCount} pages illustrated`
               : book.puzzle?.type === "sudoku"
@@ -822,6 +843,7 @@ function BookView({ id, meta, onGone, onChanged }: { id: string; meta: ListReply
             <span className={`text-[11px] px-2 py-0.5 rounded border ${st.tone}`}>{st.text}</span>
             {book.next && !book.running && !book.paused && <span className="text-[11px] text-slate-500">Next: {book.next} (runs when no card is waiting)</span>}
           </div>
+          {book.vaultPath && <p className="text-[11px] text-slate-500" title="Written as Markdown into your vault (the NAS) a few seconds after every change">📓 In your vault: {book.vaultPath}/</p>}
           <label className="inline-block text-[11px] text-cyan-400 hover:text-cyan-300 cursor-pointer pt-1">
             {book.cover ? "Change cover picture" : "Add a cover picture"}
             <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => void setCover(e.target.files?.[0])} />
@@ -923,7 +945,7 @@ function BookView({ id, meta, onGone, onChanged }: { id: string; meta: ListReply
 
       <section className="space-y-2">
         <button onClick={() => (setBible(book.bible), setBibleOpen((o) => !o))} className="text-sm font-medium text-slate-200 hover:text-cyan-300" aria-expanded={bibleOpen}>
-          {bibleOpen ? "▾" : "▸"} {book.kind === "novel" ? "Story bible" : book.kind === "picture" ? "Story and characters" : "Book plan"} {book.bible ? "" : "(not written yet)"}
+          {bibleOpen ? "▾" : "▸"} {book.kind === "novel" || book.kind === "play" ? "Story bible" : book.kind === "picture" ? "Story and characters" : "Book plan"} {book.bible ? "" : "(not written yet)"}
         </button>
         {bibleOpen && (
           <div className="space-y-2">
@@ -1010,7 +1032,28 @@ export default function BooksPage() {
             </button>
           </div>
         </div>
-        {list && <p className="px-3 pb-2 text-[11px] text-slate-500">Writer: {list.writer} (change it on the Team page)</p>}
+        {list && (
+          <p className="px-3 pb-2 text-[11px] text-slate-500">
+            Writer: {list.writer} (change it on the Team page)
+            {list.vault && (
+              <>
+                {" · "}
+                <button
+                  className="text-cyan-400 hover:text-cyan-300"
+                  title="Books and plays are written to the vault's Books/ and Plays/ folders after every change; this writes them all now"
+                  onClick={() =>
+                    void send<{ written: number; failed: string[] }>("POST", "/api/books/vault").then(
+                      (r) => alert(`${r.written} written to your vault (Books/ and Plays/).${r.failed.length ? `\n\nFailed:\n${r.failed.join("\n")}` : ""}`),
+                      (e) => setError(errText(e)),
+                    )
+                  }
+                >
+                  Save all to vault
+                </button>
+              </>
+            )}
+          </p>
+        )}
         {error && <p className="px-3 text-xs text-rose-300">{error}</p>}
         {list?.books.map((b) => {
           const st = stageText(b);
@@ -1029,7 +1072,7 @@ export default function BooksPage() {
                 <span className={st.tone.split(" ").find((c) => c.startsWith("text-"))}>{b.running ?? st.text}</span>
                 <span className="text-slate-500">
                   {b.written}/{b.chapterTotal || "?"} {b.kind === "picture" ? "pp" : b.kind === "puzzle" ? "pz" : "ch"}
-                  {b.kind === "novel" || b.kind === "ebook" ? ` · ${num(b.words)} w` : ""}
+                  {b.kind === "novel" || b.kind === "ebook" || b.kind === "play" ? ` · ${num(b.words)} w` : ""}
                 </span>
               </div>
             </button>

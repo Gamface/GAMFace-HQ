@@ -4,7 +4,7 @@ import { fileUrl, send, uploadAudio, uploadPdf } from "../api";
 // Pieces of the Books page: shared types, source material (your own content), the
 // listing kit and the KDP paperback files.
 
-export type Kind = "novel" | "ebook" | "picture" | "puzzle";
+export type Kind = "novel" | "ebook" | "picture" | "puzzle" | "play";
 export type Stage = "planning" | "review" | "writing" | "done";
 
 export interface PuzzleView {
@@ -82,6 +82,9 @@ export interface Book {
   faithful?: boolean;
   art?: { style: string; characters: string; seed: number; off?: boolean };
   puzzle?: { type: "logic" | "mystery" | "wordsearch" | "sudoku"; difficulty: "easy" | "medium" | "hard" };
+  play?: { format: "stage" | "screen" };
+  /** Where the book is written in the vault (Books/<Title> or Plays/<Title>), when the vault is there */
+  vaultPath?: string | null;
   trim?: string;
   listing?: Listing;
   wantListing?: boolean;
@@ -94,7 +97,7 @@ export const primary = `${btn} bg-cyan-600 hover:bg-cyan-500 text-white`;
 export const quiet = `${btn} border border-slate-700 text-slate-300 hover:bg-slate-800`;
 export const num = (n: number) => n.toLocaleString();
 export const trimLabel = (t: string) => (t === "a5" ? "A5" : t === "letter" ? "US Letter" : `${t.replace("x", "×")} in`);
-export const KIND_LABEL: Record<Kind, string> = { novel: "Novel", ebook: "Ebook", picture: "Picture book", puzzle: "Puzzle book" };
+export const KIND_LABEL: Record<Kind, string> = { novel: "Novel", ebook: "Ebook", picture: "Picture book", puzzle: "Puzzle book", play: "Play" };
 
 const readAs = (file: File, how: "text" | "dataUrl") =>
   new Promise<string>((resolve, reject) => {

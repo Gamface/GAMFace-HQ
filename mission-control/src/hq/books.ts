@@ -30,7 +30,9 @@ import type { Category, Difficulty, Puzzle, PuzzleType } from "./puzzles";
 import { MAX_SOURCES_CHARS, chunkSources, rankChunks } from "./sources";
 import type { Chunk, Source } from "./sources";
 
-export type BookKind = "novel" | "ebook" | "picture" | "puzzle";
+export type BookKind = "novel" | "ebook" | "picture" | "puzzle" | "play";
+/** Plays: a stage play (acts and scenes, dialogue and stage directions) or a screenplay */
+export type PlayFormat = "stage" | "screen";
 export type BookStage = "planning" | "review" | "writing" | "done";
 
 export interface Chapter {
@@ -105,6 +107,7 @@ export interface Book {
   faithful?: boolean;
   art?: ArtSettings;
   puzzle?: { type: PuzzleType; difficulty: Difficulty };
+  play?: { format: PlayFormat };
   trim?: Trim;
   listing?: Listing;
   /** A listing kit was asked for and runs next */
@@ -137,7 +140,7 @@ export const countWords = (s: string) => (s.match(/\S+/g) ?? []).length;
 /** Trim sizes for print (CSS page sizes) */
 export const TRIMS = Object.fromEntries(Object.entries(TRIM_INCHES).map(([k, [w, h]]) => [k, `${w}in ${h}in`])) as Record<KdpTrim, string>;
 export type Trim = KdpTrim;
-const DEFAULT_TRIM: Record<BookKind, Trim> = { novel: "6x9", ebook: "6x9", picture: "8.5x8.5", puzzle: "8.5x11" };
+const DEFAULT_TRIM: Record<BookKind, Trim> = { novel: "6x9", ebook: "6x9", picture: "8.5x8.5", puzzle: "8.5x11", play: "6x9" };
 export const trimOf = (book: Book): Trim => book.trim ?? DEFAULT_TRIM[book.kind];
 
 const KIND_DEFAULTS: Record<BookKind, { count: number; words: number; minWords: number; maxWords: number }> = {
@@ -145,6 +148,7 @@ const KIND_DEFAULTS: Record<BookKind, { count: number; words: number; minWords: 
   ebook: { count: 10, words: 1500, minWords: 300, maxWords: MAX_CHAPTER_WORDS },
   picture: { count: 14, words: 40, minWords: 5, maxWords: 200 },
   puzzle: { count: 20, words: 250, minWords: 80, maxWords: 1500 },
+  play: { count: 12, words: 1500, minWords: 200, maxWords: MAX_CHAPTER_WORDS },
 };
 
 // --- Creating and editing --------------------------------------------------------
@@ -158,11 +162,11 @@ const hash32 = (s: string) => createHash("sha256").update(s).digest().readUInt32
 
 /** Checks a new book's settings. Returns the book, or what's wrong. */
 export function newBook(input: Record<string, unknown>, now = Date.now()): Book | { error: string } {
-  const kind: BookKind = (["novel", "ebook", "picture", "puzzle"] as const).find((k) => k === input.kind) ?? "novel";
+  const kind: BookKind = (["novel", "ebook", "picture", "puzzle", "play"] as const).find((k) => k === input.kind) ?? "novel";
   const brief = str(input.brief, 6000);
   if (brief.length < 10)
     return {
-      error: { novel: "Describe the story you want (a sentence or two at least)", ebook: "Describe what the ebook should teach or cover", picture: "Describe the story for the picture book", puzzle: "Describe the theme of the puzzle book" }[kind],
+      error: { novel: "Describe the story you want (a sentence or two at least)", ebook: "Describe what the ebook should teach or cover", picture: "Describe the story for the picture book", puzzle: "Describe the theme of the puzzle book", play: "Describe the play: the story, who's in it and where it happens" }[kind],
     };
   const project = typeof input.project === "string" && input.project && input.project !== "general" ? input.project : null;
   const d = KIND_DEFAULTS[kind];
@@ -192,6 +196,11 @@ export function newBook(input: Record<string, unknown>, now = Date.now()): Book 
   if (typeof input.trim === "string" && input.trim in TRIMS) book.trim = input.trim as Trim;
   if (input.faithful !== undefined) book.faithful = input.faithful !== false;
   if (kind === "picture") book.art = { style: str(input.artStyle, 300), characters: "", seed: hash32(uuid) % 2 ** 31, off: input.pictures === false ? true : undefined };
+  if (kind === "play") {
+    book.play = { format: input.playFormat === "screen" ? "screen" : "stage" };
+    if (book.play.format === "screen" && input.chapterCount === undefined) book.chapterCount = 30;
+    if (book.play.format === "screen" && input.chapterWords === undefined) book.chapterWords = 700;
+  }
   if (kind === "puzzle") {
     const type: PuzzleType = (["logic", "wordsearch", "sudoku"] as const).find((x) => x === input.puzzleType) ?? "mystery";
     const difficulty: Difficulty = (["easy", "medium", "hard"] as const).find((x) => x === input.difficulty) ?? "medium";
@@ -366,21 +375,21 @@ export function nextStep(book: Book): BookStep | null {
 
 /** "Writing chapter 3 of 20" and friends. */
 export function describeStep(book: Book, step: BookStep): string {
-  const unit = book.kind === "picture" ? "page" : book.kind === "puzzle" ? "puzzle" : "chapter";
+  const unit = book.kind === "picture" ? "page" : book.kind === "puzzle" ? "puzzle" : book.kind === "play" ? "scene" : "chapter";
   const of = "n" in step ? `${step.n + 1} of ${step.kind === "digest" ? bookChunks(book).length : book.chapters.length}` : "";
   switch (step.kind) {
     case "digest":
       return `Reading your sources (part ${of})`;
     case "bible":
-      return book.kind === "novel" ? "Planning the story bible" : book.kind === "picture" ? "Creating the characters and art style" : "Planning the book";
+      return book.kind === "novel" || book.kind === "play" ? "Planning the story bible" : book.kind === "picture" ? "Creating the characters and art style" : "Planning the book";
     case "outline":
-      return book.kind === "puzzle" ? "Planning and building the puzzles" : book.kind === "picture" ? "Writing the story, page by page" : "Outlining the chapters";
+      return book.kind === "puzzle" ? "Planning and building the puzzles" : book.kind === "picture" ? "Writing the story, page by page" : book.kind === "play" ? "Outlining the scenes" : "Outlining the chapters";
     case "chapter":
       return book.kind === "puzzle" ? `Writing the story for puzzle ${of}` : `Writing ${unit} ${of}`;
     case "continue":
-      return `Continuing chapter ${of}`;
+      return `Continuing ${unit} ${of}`;
     case "summary":
-      return `Summarizing chapter ${of}`;
+      return `Summarizing ${unit} ${of}`;
     case "illustrate":
       return `Illustrating page ${of}`;
     case "listing":
@@ -390,8 +399,8 @@ export function describeStep(book: Book, step: BookStep): string {
 
 // --- Prompts ----------------------------------------------------------------------
 
-const label = (book: Book) => ({ novel: "novel", ebook: "nonfiction ebook", picture: "children's picture book", puzzle: `${{ logic: "logic puzzle", mystery: "murder mystery puzzle", wordsearch: "word search", sudoku: "sudoku" }[book.puzzle?.type ?? "mystery"]} book` })[book.kind];
-const planName = (book: Book) => (book.kind === "novel" ? "STORY BIBLE" : book.kind === "picture" ? "CHARACTER AND STYLE SHEET" : "BOOK PLAN");
+const label = (book: Book) => ({ novel: "novel", ebook: "nonfiction ebook", play: book.play?.format === "screen" ? "screenplay" : "stage play", picture: "children's picture book", puzzle: `${{ logic: "logic puzzle", mystery: "murder mystery puzzle", wordsearch: "word search", sudoku: "sudoku" }[book.puzzle?.type ?? "mystery"]} book` })[book.kind];
+const planName = (book: Book) => (book.kind === "novel" || book.kind === "play" ? "STORY BIBLE" : book.kind === "picture" ? "CHARACTER AND STYLE SHEET" : "BOOK PLAN");
 
 function briefBlock(book: Book): string {
   const length =
@@ -399,11 +408,13 @@ function briefBlock(book: Book): string {
       ? `Length: ${book.chapterCount} illustrated pages, about ${book.chapterWords} words of text on each`
       : book.kind === "puzzle"
         ? `Length: ${book.chapterCount} ${book.puzzle?.difficulty ?? "medium"} puzzles, ${book.puzzle?.type === "wordsearch" ? `each with a short themed intro of about ${book.chapterWords} words` : book.puzzle?.type === "sudoku" ? "one per page" : `each with a story of about ${book.chapterWords} words`}`
-        : `Length: ${book.chapterCount} chapters of about ${book.chapterWords} words (${(book.chapterCount * book.chapterWords).toLocaleString("en-US")} words in all)`;
+        : book.kind === "play"
+          ? `Length: ${book.chapterCount} scenes of about ${book.chapterWords} words (${(book.chapterCount * book.chapterWords).toLocaleString("en-US")} words in all${book.play?.format === "screen" ? ", roughly " + Math.round((book.chapterCount * book.chapterWords) / 180) + " screen minutes" : ""})`
+          : `Length: ${book.chapterCount} chapters of about ${book.chapterWords} words (${(book.chapterCount * book.chapterWords).toLocaleString("en-US")} words in all)`;
   return [
     book.title && `Working title: ${book.title}${book.subtitle ? ` — ${book.subtitle}` : ""}`,
     `Brief: ${book.brief}`,
-    book.genre && `${book.kind === "novel" ? "Genre" : "Topic area"}: ${book.genre}`,
+    book.genre && `${book.kind === "novel" || book.kind === "play" ? "Genre" : "Topic area"}: ${book.genre}`,
     book.audience && `Audience: ${book.audience}`,
     book.style && `Style and voice: ${book.style}`,
     length,
@@ -438,7 +449,9 @@ export function digestPrompt(book: Book, n: number): ChatMessage[] {
 
 export function biblePrompt(book: Book, budget = 16000): ChatMessage[] {
   const sections =
-    book.kind === "novel"
+    book.kind === "play"
+      ? `## Logline (one sentence)\n## Cast (3–10 characters: NAME — age, role, what they want, how they talk)\n## Settings (${book.play?.format === "screen" ? "the locations, as INT./EXT. places" : "the set or sets the stage needs; keep them few"})\n## Themes\n## Structure (${book.play?.format === "screen" ? "three acts: the inciting incident, midpoint, crisis and climax, with the scenes where they land" : "acts and where each turns: the inciting incident, midpoint, crisis and climax"}; plan the ending now)\n## Style guide (tone, how the dialogue sounds, ${book.play?.format === "screen" ? "visual storytelling: show it, keep action lines short" : "stage directions brief, in present tense"})`
+      : book.kind === "novel"
       ? "## Logline (one sentence)\n## Characters (3–8: name — role, what they want, their flaw, how they talk)\n## Setting (time, place, rules of the world)\n## Themes\n## Style guide (point of view, tense, tone, prose rules to follow in every chapter)\n## Arc (beginning, midpoint, climax and how it ends: plan the ending now)"
       : book.kind === "puzzle"
         ? book.puzzle?.type === "wordsearch"
@@ -501,7 +514,10 @@ export function outlinePrompt(book: Book, budget = 16000): ChatMessage[] {
       },
     ];
   }
-  const what = book.kind === "novel" ? "what happens: the scenes, who is in them, what changes, and the hook that leads into the next chapter" : "what it teaches: the key points in order, one example or exercise, and what the reader can do afterwards";
+  const what =
+    book.kind === "play"
+      ? `the scene: ${book.play?.format === "screen" ? "the location (INT./EXT., place, DAY or NIGHT)" : "the act, where and when"}, who is in it, what happens and what changes, and how it ends`
+      : book.kind === "novel" ? "what happens: the scenes, who is in them, what changes, and the hook that leads into the next chapter" : "what it teaches: the key points in order, one example or exercise, and what the reader can do afterwards";
   const src = sourceBlock(book, Math.max(2500, budget - 4000));
   const parts = needsDigest(book) ? bookChunks(book).length : 0;
   return [
@@ -510,8 +526,8 @@ export function outlinePrompt(book: Book, budget = 16000): ChatMessage[] {
       role: "user",
       content:
         `${briefBlock(book)}\n\n${planName(book)}:\n${book.bible}\n\n${src ? `${src}\n\n` : ""}` +
-        `Plan exactly ${book.chapterCount} chapters that follow the ${book.kind === "novel" ? "arc" : "plan"} above from start to finish. ` +
-        `For each chapter give a title and "beats": 3–5 sentences on ${what}.` +
+        `Plan exactly ${book.chapterCount} ${book.kind === "play" ? "scenes" : "chapters"} that follow the ${book.kind === "novel" ? "arc" : book.kind === "play" ? "structure" : "plan"} above from start to finish. ` +
+        `For each ${book.kind === "play" ? "scene" : "chapter"} give a title and "beats": 3–5 sentences on ${what}.` +
         (parts ? ` Also give "sources": the numbers of the source parts (1–${parts}) the chapter draws on.` : "") +
         `\nReply as {"title": "the book's title", "subtitle": "optional", "chapters": [{"title": "…", "beats": "…"${parts ? ', "sources": [1, 2]' : ""}}]}`,
     },
@@ -580,7 +596,27 @@ function puzzleCategories(book: Book, p: Record<string, unknown>): { cats: Categ
 
 function writerSystem(book: Book): string {
   const rules =
-    book.kind === "novel"
+    book.kind === "play"
+      ? book.play?.format === "screen"
+        ? [
+            "You are a skilled screenwriter writing one scene of a screenplay at a time.",
+            "Write only the scene, in this exact Markdown script format, each item its own paragraph with a blank line between:",
+            "- First the scene heading in bold capitals: **INT. KITCHEN — NIGHT** (or EXT.).",
+            "- Action lines: short present-tense paragraphs of what we see and hear. Introduce a character the first time in CAPITALS.",
+            "- Dialogue: **NAME:** what they say. A short parenthetical before the words when needed: **NAME:** *(quietly)* what they say.",
+            "No camera directions unless essential, no scene number, no notes or commentary. Follow the story bible's style guide.",
+            "Stay consistent with the characters and events so far, cover this scene's beats and nothing planned for later scenes.",
+          ]
+        : [
+            "You are a skilled playwright writing one scene of a stage play at a time.",
+            "Write only the scene, in this exact Markdown script format, each item its own paragraph with a blank line between:",
+            "- Open with a short stage direction setting the scene, in italics and parentheses: *(A kitchen at night. MARA sits alone.)*",
+            "- Dialogue: **NAME:** what they say. A short direction inside a line when needed: **NAME:** *(turning away)* what they say.",
+            "- Stage directions between lines in italics and parentheses, present tense, brief: entrances, exits, key actions. No novel-style narration.",
+            "No scene heading or number, no notes or commentary. Follow the story bible's style guide.",
+            "Stay consistent with the characters and events so far, cover this scene's beats and nothing planned for later scenes. End the scene cleanly (an exit, a blackout or a line that lands).",
+          ]
+      : book.kind === "novel"
       ? [
           "You are a skilled novelist writing one chapter of a novel at a time.",
           "Write only the chapter's prose in Markdown: no chapter heading or title, no notes, no summary, no \"to be continued\".",
@@ -698,12 +734,12 @@ export function chapterPrompt(book: Book, n: number, budget: number): ChatMessag
     const tail = prev ? prev.slice(-(level >= 4 ? 600 : 1800)).replace(/^\S*\s/, "…") : "";
     return [
       `OUTLINE:\n${outline}`,
-      sofar.length ? `${book.kind === "novel" ? "STORY SO FAR" : "COVERED SO FAR"}:\n${sofar.join("\n")}` : "",
+      sofar.length ? `${book.kind === "novel" || book.kind === "play" ? "STORY SO FAR" : "COVERED SO FAR"}:\n${sofar.join("\n")}` : "",
       tail ? `END OF CHAPTER ${n}:\n${tail}` : "",
       src,
-      `NOW WRITE CHAPTER ${n + 1}: ${ch.title}\n${book.kind === "novel" ? "Beats" : "Covers"}: ${ch.beats}` +
+      `NOW WRITE ${book.kind === "play" ? "SCENE" : "CHAPTER"} ${n + 1}: ${ch.title}\n${book.kind === "novel" || book.kind === "play" ? "Beats" : "Covers"}: ${ch.beats}` +
         (ch.note ? `\nAuthor's note for this version: ${ch.note}` : "") +
-        `\nLength: about ${book.chapterWords} words. ${n === book.chapters.length - 1 ? "This is the final chapter: bring the book to its end." : ""}`,
+        `\nLength: about ${book.chapterWords} words. ${n === book.chapters.length - 1 ? (book.kind === "play" ? "This is the final scene: bring the play to its end." : "This is the final chapter: bring the book to its end.") : ""}`,
     ]
       .filter(Boolean)
       .join("\n\n");
@@ -728,7 +764,7 @@ export function continuePrompt(book: Book, n: number, budget: number): ChatMessa
     {
       role: "user",
       content:
-        `CHAPTER ${n + 1}: ${ch.title}\n${book.kind === "novel" ? "Beats" : "Covers"}: ${ch.beats}\n\n` +
+        `${book.kind === "play" ? "SCENE" : "CHAPTER"} ${n + 1}: ${ch.title}\n${book.kind === "novel" || book.kind === "play" ? "Beats" : "Covers"}: ${ch.beats}\n\n` +
         `THE CHAPTER SO FAR (it stops mid-way):\n${sofar.length > room ? "…" + sofar.slice(-room) : sofar}\n\n` +
         `Continue the chapter from exactly where it stops, with about ${left} more words that cover the beats not yet written, and bring it to the chapter's end. ` +
         `Don't repeat or summarize what's already there. Write only the new text.`,
@@ -742,7 +778,7 @@ export function summaryPrompt(book: Book, n: number, budget: number): ChatMessag
   const room = Math.max(3000, budget - 800);
   if (text.length > room) text = `${text.slice(0, room / 2)}\n…\n${text.slice(-room / 2)}`;
   const ask =
-    book.kind === "novel"
+    book.kind === "novel" || book.kind === "play"
       ? "Summarize this chapter for the writer of the next chapters, in at most 120 words: what happened, where each character ends up, what changed, open threads, and any facts established (names, places, objects, injuries, promises)."
       : "Summarize this chapter for the writer of the next chapters, in at most 100 words: the key points covered, terms defined and examples used, so later chapters build on them without repeating them.";
   return [
@@ -772,8 +808,8 @@ export function cleanChapter(text: string, title: string): string {
     const bare = l.replace(/^#{1,6}\s*|\*\*|__/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
     if (!l) lines.shift();
     else if (/^(here('s| is)|sure|certainly|okay|of course)\b.*[:.!]$/i.test(l) && l.length < 160) lines.shift();
-    else if (/^#{1,6}\s/.test(l) && (/^(chapter|page|puzzle)\b/.test(bare) || (plainTitle && bare.includes(plainTitle)))) lines.shift();
-    else if (/^(chapter|page)\s+(\d+|[a-z]+)\b/.test(bare) && l.length < 120) lines.shift();
+    else if (/^#{1,6}\s/.test(l) && (/^(chapter|page|puzzle|scene)\b/.test(bare) || (plainTitle && bare.includes(plainTitle)))) lines.shift();
+    else if (/^(chapter|page|scene)\s+(\d+|[a-z]+)\b/.test(bare) && l.length < 120) lines.shift();
     else break;
   }
   t = lines.join("\n").trim();
@@ -987,8 +1023,11 @@ export class BookStore {
     // Written to a temporary file first, so a crash mid-write never leaves half a book
     const file = path.join(this.dir, `${book.id}.json`);
     writeFileSync(`${file}.tmp`, JSON.stringify(book));
-    renameSync(`${file}.tmp`, file);
+    renameSync(`${file}.tmp`, file);    this.onSave?.(book);
   }
+
+  /** Called after every save (the vault copy, see book-vault.ts) */
+  onSave?: (book: Book) => void;
 
   delete(id: string): boolean {
     if (!this.books.delete(id)) return false;
@@ -1067,7 +1106,7 @@ export const bookFileName = (book: Book, ext: string) => `${slug(book.title || "
 const written = (book: Book) => book.chapters.map((c, i) => ({ ...c, i })).filter((c) => c.text?.trim() || c.image || (c.puzzle && puzzleReady(c.puzzle)));
 /** Whether any part of a book is made yet (text, a picture, or a puzzle) */
 export const hasContent = (book: Book) => written(book).length > 0;
-const unitLabel = (book: Book, i: number, title: string) => (book.kind === "novel" ? `Chapter ${i + 1}: ${title}` : book.kind === "puzzle" ? `${i + 1}. ${title}` : title);
+const unitLabel = (book: Book, i: number, title: string) => (book.kind === "novel" ? `Chapter ${i + 1}: ${title}` : book.kind === "play" ? `Scene ${i + 1}: ${title}` : book.kind === "puzzle" ? `${i + 1}. ${title}` : title);
 
 /** The whole manuscript as Markdown. */
 const sudokuText = (cells: number[]) =>
@@ -1117,7 +1156,7 @@ function chapterHtml(text: string): string {
 }
 
 const chapterHeading = (book: Book, i: number, title: string) =>
-  `<h1>${book.kind === "novel" ? `<span class="num">Chapter ${i + 1}</span>` : book.kind === "puzzle" ? `<span class="num">Puzzle ${i + 1}</span>` : ""}${xmlEsc(title)}</h1>`;
+  `<h1>${book.kind === "novel" ? `<span class="num">Chapter ${i + 1}</span>` : book.kind === "play" ? `<span class="num">Scene ${i + 1}</span>` : book.kind === "puzzle" ? `<span class="num">Puzzle ${i + 1}</span>` : ""}${xmlEsc(title)}</h1>`;
 
 /** Reads a saved illustration: its bytes and type. */
 export type ImageLoader = (name: string) => { data: Buffer; mime: "image/png" | "image/jpeg" | "image/webp" } | null;
@@ -1228,7 +1267,7 @@ export function bookHtml(book: Book, opts: PrintOptions = {}): string {
     coverPage +
     `<div class="title-page"><h1>${xmlEsc(book.title || "Untitled")}</h1>${book.subtitle ? `<p class="subtitle">${xmlEsc(book.subtitle)}</p>` : ""}<p class="author">${xmlEsc(book.author)}</p></div>` +
     (chapters.length > 1
-      ? `<nav class="toc"><h1>Contents</h1><ol>${chapters.map((c) => `<li>${book.kind === "novel" || book.kind === "puzzle" ? `${c.i + 1}. ` : ""}${xmlEsc(c.title)}</li>`).join("")}${answers.length ? "<li>Answer key</li>" : ""}</ol></nav>`
+      ? `<nav class="toc"><h1>Contents</h1><ol>${chapters.map((c) => `<li>${book.kind === "novel" || book.kind === "puzzle" || book.kind === "play" ? `${c.i + 1}. ` : ""}${xmlEsc(c.title)}</li>`).join("")}${answers.length ? "<li>Answer key</li>" : ""}</ol></nav>`
       : "") +
     chapters.map((c) => `<section class="chapter">${chapterHeading(book, c.i, c.title)}${chapterHtml(c.text ?? "")}${c.puzzle && puzzleReady(c.puzzle) ? puzzleHtml(c.puzzle) : ""}</section>`).join("") +
     (answers.length ? `<section class="chapter"><h1>Answer key</h1>${answers.map((c) => answerHtml(c.puzzle!, c.title, c.i + 1)).join("")}</section>` : "") +
