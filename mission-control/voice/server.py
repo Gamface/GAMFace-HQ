@@ -89,7 +89,7 @@ def hear(samples16k: np.ndarray, prompt: str | None = None, language: str | None
     return words, " ".join(text).strip()
 
 
-def speak(text: str, voice: str, speed: float) -> dict:
+def speak(text: str, voice: str, speed: float, timings: bool = True) -> dict:
     k = state["kokoro"]
     if k is None:
         raise RuntimeError(state["error"] or "Kokoro isn't loaded yet")
@@ -110,7 +110,7 @@ def speak(text: str, voice: str, speed: float) -> dict:
     audio = np.concatenate(pieces[:-1])
     seconds = len(audio) / sr
     words = []
-    if lang.startswith("en") or not english_only():
+    if timings and (lang.startswith("en") or not english_only()):
         heard, _ = hear(resample(audio, sr, 16000), prompt=text, language=lang.split("-")[0])
         if heard:
             words = align(script_words(text), heard, seconds)
@@ -183,7 +183,8 @@ class Handler(BaseHTTPRequestHandler):
                 if len(text) > MAX_TEXT:
                     return self.send(400, {"error": f"The narration is too long (at most {MAX_TEXT} characters)"})
                 speed = min(1.6, max(0.6, float(body.get("speed") or 1.0)))
-                out = speak(text, str(body.get("voice") or DEFAULT_VOICE), speed)
+                # words: false skips Whisper (audiobooks need no word timings)
+                out = speak(text, str(body.get("voice") or DEFAULT_VOICE), speed, body.get("words", True) is not False)
             elif self.path == "/words":
                 if state["whisper"] is None:
                     return self.send(503, {"error": state["error"] or "Whisper isn't loaded"})

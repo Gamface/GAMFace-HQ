@@ -11,7 +11,9 @@ from pathlib import Path
 from . import stock
 from .store import DATA, slug
 
-MEDIA_EXT = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".jpg", ".jpeg", ".png", ".webp", ".wav", ".mp3", ".m4a", ".flac", ".ogg", ".txt"}
+MEDIA_EXT = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".jpg", ".jpeg", ".png", ".webp", ".wav", ".mp3", ".m4a", ".flac", ".ogg", ".txt",
+             # books for audiobooks
+             ".md", ".markdown", ".html", ".htm", ".xhtml", ".epub", ".pdf", ".docx"}
 FOLDER = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 MAX_MEDIA = 200 * 1024 * 1024
 
@@ -42,7 +44,7 @@ def save_media(folder: str, filename: str, data_b64: str, root: Path | None = No
     name = Path(filename or "file").name
     stem, ext = Path(name).stem, Path(name).suffix.lower()
     if ext not in MEDIA_EXT:
-        raise ValueError(f"{name}: use a video, photo, audio or .txt file")
+        raise ValueError(f"{name}: use a video, photo, audio, text or book file")
     raw = base64.b64decode(data_b64.split(",", 1)[1] if data_b64.startswith("data:") else data_b64, validate=True)
     if not raw:
         raise ValueError(f"{name} is empty")

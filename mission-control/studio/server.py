@@ -14,7 +14,8 @@ Windows (COMFY_URL); everything else runs here on the CPU.
   POST /pictures {filename, data}     add a picture (base64); POST /pictures/import {path}
   POST /pictures/text | svg | preview | composite | convert    quick picture tools (answer at once)
   DELETE /outputs/<path>              move a finished file to data/.trash (it can be put back)
-  POST /jobs {type, ...}              split | song | vocals | practice | karaoke | sheet | daw | upscale | edit
+  POST /jobs {type, ...}              split | song | vocals | practice | karaoke | sheet | daw | upscale | edit | audiobook
+  POST /audiobook/preview {book | text, title?, author?, speed?}   the chapters a book would be read in
   GET  /jobs, /jobs/<id>; POST /jobs/<id>/cancel
   POST /jobs/<id>/retry {prompt?, lyrics?, ...}  run a failed or cancelled job again with the same
                                       settings (and the prompt, lyrics or other settings you change)
@@ -37,7 +38,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from mcstudio import sheet
 from mcstudio.comfy import STEM_NODE, Comfy
 from mcstudio.store import DATA, Jobs, Library, outputs
-from mcstudio import imports, pictures, stock, videojobs
+from mcstudio import audiobook, imports, pictures, stock, videojobs
 from mcstudio.worker import Worker, check_params, job_title, save_upload
 
 MAX_UPLOAD = 150 * 1024 * 1024
@@ -256,6 +257,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(201, {**meta, "importedFrom": src.name if src.parent == imports.IMPORT_DIR else str(src).split("/", 2)[-1]})
             if p and p[0] == "pictures":
                 return self.pictures_post(p[1:], body)
+            if p == ["audiobook", "preview"]:
+                # The chapters a book would be read in, before starting the job
+                err = audiobook.check(body, DATA)
+                if err:
+                    return self.send(400, {"error": err})
+                return self.send(200, audiobook.load(body, DATA).summary(float(body.get("speed") or 1.0)))
             if p == ["jobs"]:
                 kind = str(body.pop("type", ""))
                 err = check_params(kind, body, library)
@@ -363,6 +370,7 @@ ALLOWED = {
     "daw": {"song"},
     "upscale": {"picture", "model"},
     "edit": {"picture", "prompt", "boxes", "keep", "strength", "seed"},
+    "audiobook": {"book", "text", "title", "author", "voice", "speed", "chapters", "cover", "announce"},
     **videojobs.ALLOWED,
 }
 
