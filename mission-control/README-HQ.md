@@ -55,6 +55,14 @@ mixture-of-experts models on your own PC, keeping rarely used experts on disk. S
 `colibri/…` models appear on the Team page as a **local** provider, so the local-only lock and
 the private-context rule treat them like Ollama. `COLIBRI_MODEL` and `COLIBRI_BIG_MODEL` add the
 nicknames `colibri` and `colibri-big` (`switch Jarvis to colibri`).
+**Bonsai 27B.** Prism ML's 1-bit Qwen3.6-27B (about 4 GB, runs on a CPU) from the
+[Bonsai-demo](https://github.com/PrismML-Eng/Bonsai-demo) server, on the S8 or this PC. Set
+`BONSAI_BASE_URL` (S8: `http://192.168.4.101:<port>/v1`; this PC: `http://host.docker.internal:<port>/v1`)
+and `BONSAI_MODEL` (default `bonsai-27b`) in `.env`: `bonsai/…` appears on the Team page as a
+**local** provider, with the nickname `bonsai` ("switch the writer to bonsai"). Use it for
+writing (book drafts, summaries) where a bigger brain helps and speed doesn't; it's weaker at
+choosing tools and strict JSON, so keep Tools, the router and the planner on Ollama, and give
+its agent a **Time limit** on the Team page if answers are slow.
 - Link the models you already have in Ollama with colibri's model linker instead of
   downloading them again.
 - A mid-size model held in RAM/VRAM answers at interactive speed. A very large one streamed

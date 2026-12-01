@@ -83,6 +83,8 @@ export interface ModelDefaults {
   /** colibri models offered as the "colibri" and "colibri-big" aliases (only when colibri is configured) */
   colibriModel?: string;
   colibriBigModel?: string;
+  /** The Bonsai 27B model, offered as the "bonsai" alias (only when BONSAI_BASE_URL is set) */
+  bonsaiModel?: string;
 }
 
 const ID_RE = /^[a-z][a-z0-9_-]{1,30}$/;
@@ -130,6 +132,7 @@ export class ModelRegistry {
     const aliases: Record<string, string> = { local: main };
     if (this.defaults.colibriModel) aliases.colibri = `colibri/${this.defaults.colibriModel}`;
     if (this.defaults.colibriBigModel) aliases["colibri-big"] = `colibri/${this.defaults.colibriBigModel}`;
+    if (this.defaults.bonsaiModel) aliases.bonsai = `bonsai/${this.defaults.bonsaiModel}`;
     return { roles, aliases, customProviders: [], prices: {} };
   }
 
@@ -290,7 +293,7 @@ export class ModelRegistry {
     if (next.monthlyBudgetUsd !== undefined && (!(next.monthlyBudgetUsd >= 0) || next.monthlyBudgetUsd > 100000)) return "Monthly budget must be between $0 and $100,000";
     for (const c of next.customProviders) {
       if (!ID_RE.test(c.id)) return `Provider id "${c.id}" must be lowercase letters, digits, - or _`;
-      if (["ollama", "lmstudio", "colibri", "openai", "openrouter", "anthropic", "gemini"].includes(c.id)) return `"${c.id}" is a built-in provider`;
+      if (["ollama", "lmstudio", "colibri", "bonsai", "openai", "openrouter", "anthropic", "gemini"].includes(c.id)) return `"${c.id}" is a built-in provider`;
       if (!/^https?:\/\//.test(c.baseUrl)) return `Provider "${c.id}" needs an http(s) base URL`;
       if (c.apiKeyEnv && !/^[A-Z][A-Z0-9_]{1,60}$/.test(c.apiKeyEnv)) return `API key variable "${c.apiKeyEnv}" should look like MY_PROVIDER_API_KEY`;
     }
