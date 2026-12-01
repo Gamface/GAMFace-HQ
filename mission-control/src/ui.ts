@@ -170,7 +170,7 @@ const models = new ModelRegistry(store, {
   colibriModel: process.env.COLIBRI_BASE_URL ? process.env.COLIBRI_MODEL || undefined : undefined,
   colibriBigModel: process.env.COLIBRI_BASE_URL ? process.env.COLIBRI_BIG_MODEL || undefined : undefined,
   // "switch the writer to bonsai", when a Bonsai 27B server is configured
-  bonsaiModel: process.env.BONSAI_BASE_URL ? process.env.BONSAI_MODEL || "bonsai-27b" : undefined,
+  bonsaiModel: process.env.BONSAI_BASE_URL ? process.env.BONSAI_MODEL || "openset-llm" : undefined,
 });
 
 /**

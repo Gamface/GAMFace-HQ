@@ -63,10 +63,12 @@ JSON and tool-call JSON (what the router and tools agent need), plus a writing s
 with a recommendation; switching stays your call (Models page, or "switch the planner to …").
 Run it while HQ and ComfyUI are idle. `scripts/bench-models.sh` runs the same checks from WSL.
 
-**Bonsai 27B.** Prism ML's 1-bit Qwen3.6-27B (about 4 GB, runs on a CPU) from the
-[Bonsai-demo](https://github.com/PrismML-Eng/Bonsai-demo) server, on the S8 or this PC. Set
-`BONSAI_BASE_URL` (S8: `http://192.168.4.101:<port>/v1`; this PC: `http://host.docker.internal:<port>/v1`)
-and `BONSAI_MODEL` (default `bonsai-27b`) in `.env`: `bonsai/…` appears on the Team page as a
+**Bonsai 27B.** Prism ML's Ternary-Bonsai-2-27B (about 6 GB, runs on a CPU) served by
+openset-llm on the S8 (tested there: a 1,300-word chapter in about 6 minutes, tool choice 5/5,
+strict JSON 3/3, 7 GB of RAM; about 4x faster than plain llama.cpp). Set `BONSAI_BASE_URL`
+(S8: `http://192.168.4.101:8093/v1`, once it listens on the home network with a firewall rule
+that admits only GAMFace16; this PC: `http://host.docker.internal:<port>/v1`) and `BONSAI_MODEL`
+(default `openset-llm`, the API's model id) in `.env`: `bonsai/…` appears on the Team page as a
 **local** provider, with the nickname `bonsai` ("switch the writer to bonsai"). Use it for
 writing (book drafts, summaries) where a bigger brain helps and speed doesn't; it's weaker at
 choosing tools and strict JSON, so keep Tools, the router and the planner on Ollama, and give
