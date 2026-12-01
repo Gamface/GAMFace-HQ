@@ -20,6 +20,7 @@ import { BrowserSession, Frame, SEARCH_SITES } from "./hq/browser";
 import { runBrowserAgent } from "./hq/browser-agent";
 import { runToolAgent } from "./hq/tool-agent";
 import { BookVault } from "./hq/book-vault";
+import { modelTools } from "./hq/model-bench";
 import { Done, HealthWatch, codexChores, nextAt, playIdeas, taskNotes, wantsScreenplay } from "./hq/automations";
 import { LiveSessions, isNoise, liveTurn, type LiveDeps, type LiveEvent } from "./hq/live";
 import { studioTools, writeLyrics } from "./hq/studio-tools";
@@ -202,6 +203,8 @@ const tools = new ToolsClient(TOOLS_URL.replace(/\/+$/, ""), [
   ...(CODEX_URL ? [codexTools()] : []),
   ...(STUDIO_URL ? [studioTools({ studio: studioFetch, chat: roleJson("planner"), cardFile: (name) => files.read(name), look: lookAtPicture })] : []),
   booksTools(),
+  // Jarvis compares local models himself (models.compare): speed, fit, JSON, writing
+  modelTools(OLLAMA_BASE_URL.replace(/\/+$/, ""), () => models.resolve("planner").ref),
 ]);
 // Logos, pictures, clips, music and fonts the Coder may use, and the brand
 const assets = new Assets(DATA_DIR);

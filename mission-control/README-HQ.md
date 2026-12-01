@@ -55,6 +55,14 @@ mixture-of-experts models on your own PC, keeping rarely used experts on disk. S
 `colibri/…` models appear on the Team page as a **local** provider, so the local-only lock and
 the private-context rule treat them like Ollama. `COLIBRI_MODEL` and `COLIBRI_BIG_MODEL` add the
 nicknames `colibri` and `colibri-big` (`switch Jarvis to colibri`).
+**Jarvis compares models himself.** Ask him: *"compare qwen3:14b, gemma3:27b and qwen3:30b,
+pull the ones I don't have"*. His `models.compare` tool (it asks first: it downloads 15–20 GB a
+model and uses the graphics card for a few minutes) gives each model the same checks on this
+PC's Ollama: tokens a second, first-answer time, how much fits on the graphics card, routing
+JSON and tool-call JSON (what the router and tools agent need), plus a writing sample. He ends
+with a recommendation; switching stays your call (Models page, or "switch the planner to …").
+Run it while HQ and ComfyUI are idle. `scripts/bench-models.sh` runs the same checks from WSL.
+
 **Bonsai 27B.** Prism ML's 1-bit Qwen3.6-27B (about 4 GB, runs on a CPU) from the
 [Bonsai-demo](https://github.com/PrismML-Eng/Bonsai-demo) server, on the S8 or this PC. Set
 `BONSAI_BASE_URL` (S8: `http://192.168.4.101:<port>/v1`; this PC: `http://host.docker.internal:<port>/v1`)
