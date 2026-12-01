@@ -2616,6 +2616,7 @@ app.get("/api/books", (req, res) => {
     writer: models.resolve("writer").ref,
     pdf: Boolean(BROWSER_CDP_URL),
     pictures: Boolean(tools),
+    voice: Boolean(voice),
     trims: Object.keys(TRIMS).filter((t) => t !== "letter"),
   });
 });
@@ -2886,6 +2887,43 @@ app.post("/api/books/:id/ebook-cover", requireToken, async (req, res) => {
   } catch (e) {
     res.status(502).json({ error: e instanceof Error ? e.message : String(e) });
   }
+});
+
+/** Narrates one chapter with the voice service and saves the WAV to the files store. */
+app.post("/api/books/:id/chapters/:n/speak", requireToken, async (req, res) => {
+  const b = bookOr404(req, res);
+  if (!b) return;
+  if (!voice) return res.status(400).json({ error: "No voice service: set VOICE_URL in .env" });
+  const n = Number(req.params.n);
+  const ch = b.chapters[n];
+  if (!ch) return res.status(404).json({ error: "Chapter not found" });
+  if (!ch.text?.trim()) return res.status(400).json({ error: "This chapter has no text yet" });
+  const voiceName = typeof req.body?.voice === "string" && req.body.voice ? req.body.voice : "bm_george";
+  const speed = typeof req.body?.speed === "number" ? Math.min(1.6, Math.max(0.6, req.body.speed)) : 1;
+  try {
+    const out = await voice.speak(ch.text, voiceName, speed);
+    if ("error" in out) return res.status(502).json({ error: out.error });
+    const label = b.title ? `${b.title}-ch${n + 1}` : `ch${n + 1}`;
+    const saved = files.save(label, out.wav, "wav");
+    b.chapters[n].audio = saved.name;
+    books.save(b);
+    hive.log("writer", "book", `audiobook: narrated chapter ${n + 1} of "${b.title || "Untitled"}" (${Math.round(out.seconds)} s, ${voiceName})`);
+    res.json({ name: saved.name, url: `/api/files/${saved.name}`, seconds: out.seconds, voice: out.voice });
+  } catch (e) {
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+/** Removes a chapter's narration. */
+app.delete("/api/books/:id/chapters/:n/speak", requireToken, (req, res) => {
+  const b = bookOr404(req, res);
+  if (!b) return;
+  const n = Number(req.params.n);
+  const ch = b.chapters[n];
+  if (!ch) return res.status(404).json({ error: "Chapter not found" });
+  ch.audio = undefined;
+  books.save(b);
+  res.json(bookView(b));
 });
 
 /** The Codex worker: coding jobs in ~/code, signed in with your ChatGPT account. */

@@ -50,6 +50,8 @@ export interface Chapter {
   sources?: number[];
   /** Picture books: the page's illustration (a saved file) */
   image?: string;
+  /** Audiobook: the narrated WAV file (a saved file from the voice service) */
+  audio?: string;
   /** Puzzle books: the puzzle, made and checked in code */
   puzzle?: Puzzle;
 }

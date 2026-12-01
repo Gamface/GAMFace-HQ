@@ -30,6 +30,7 @@ export interface Chapter {
   note?: string;
   model?: string;
   image?: string;
+  audio?: string;
   sources?: number[];
   puzzleView?: PuzzleView;
 }
