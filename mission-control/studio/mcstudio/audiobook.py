@@ -457,10 +457,13 @@ def read_pdf(path: Path) -> Book:
                 chapters.append(Chapter("Opening", "\n\n".join(paragraphs(front))))
         for n, (start, name) in enumerate(marks):
             end = marks[n + 1][0] if n + 1 < len(marks) else len(pages)
-            body = "\n\n".join(paragraphs("\n".join(pages[start:end])))
-            first, _, rest = body.partition("\n\n")
-            if " ".join(first.split()).lower().startswith(name.lower()) and len(first) < len(name) + 20:
-                body = rest
+            raw = "\n".join(pages[start:end]).lstrip()
+            # The chapter's heading line, so the name isn't read twice. PDF text has no blank
+            # lines, so drop it before the lines are joined into paragraphs.
+            first, _, rest = raw.partition("\n")
+            if " ".join(first.split()).lower().rstrip(".:") == " ".join(name.split()).lower().rstrip(".:"):
+                raw = rest
+            body = "\n\n".join(paragraphs(raw))
             if body.strip():
                 chapters.append(Chapter(name[:120], body))
         if chapters:
@@ -666,7 +669,8 @@ def run(p: dict, data: Path, voice_url: str | None, out_dir, progress, cancelled
             finally:
                 seconds += w.close()
             progress(f"{label}: saving the MP3")
-            name = f"{str(n).zfill(width)} - {slug(ch.title, 'chapter')[:60]}.mp3"
+            # No spaces: the harness only serves studio files whose names are [A-Za-z0-9._-]
+            name = f"{str(n).zfill(width)}-{slug(ch.title, 'chapter')[:60]}.mp3"
             dest = out / name
             encode_mp3(wav, dest, {"title": ch.title, "album": album, "artist": book.author, "album_artist": book.author, "track": f"{n}/{total}", "genre": "Audiobook"}, cover)
             files.append(dest)

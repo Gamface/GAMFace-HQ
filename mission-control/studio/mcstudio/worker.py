@@ -413,7 +413,7 @@ class Worker:
 
 def job_title(kind: str, params: dict, library: Library) -> str:
     song = library.get(str(params.get("song", ""))) if params.get("song") else None
-    name = str(params.get("title") or "") or (song["title"] if song else Path(str(params.get("picture") or "")).name or str(params.get("prompt") or "")[:60])
+    name = str(params.get("title") or "") or (song["title"] if song else Path(str(params.get("picture") or params.get("book") or "")).name or str(params.get("prompt") or "")[:60])
     labels = {"split": "Split", "song": "New song", "vocals": "Add vocals", "upscale": "Upscale 4x", "edit": "Repaint", "practice": "Practice", "karaoke": "Karaoke", "sheet": "Sheet music", "daw": "DAW stems", "audiobook": "Audiobook", **videojobs.LABELS}
     return labels[kind] + (f": {name[:60]}" if name else "")
 

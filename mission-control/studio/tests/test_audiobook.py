@@ -10,6 +10,7 @@ import base64
 import io
 import json
 import math
+import re
 import shutil
 import struct
 import subprocess
@@ -202,6 +203,22 @@ class ChapterTests(unittest.TestCase):
         self.assertEqual([c.title for c in book.chapters], ["Chapter 1", "Chapter 2"])
         self.assertEqual(book.title, "Two Chapters")
 
+    @unittest.skipUnless(HAVE_PYPDF, "pypdf isn't installed")
+    def test_pdf_bookmarks_name_chapters_without_reading_the_heading_twice(self):
+        from pypdf import PdfWriter
+
+        words = PARA.strip()
+        src = make_pdf(self.tmp / "plain.pdf", [["The Storm", words, words], ["The Calm", words, words]])
+        w = PdfWriter(clone_from=str(src))
+        w.add_outline_item("The Storm", 0)
+        w.add_outline_item("The Calm", 1)
+        marked = self.tmp / "marked.pdf"
+        with open(marked, "wb") as f:
+            w.write(f)
+        book = audiobook.read_book(marked)
+        self.assertEqual([c.title for c in book.chapters], ["The Storm", "The Calm"])
+        self.assertTrue(all(c.text.startswith("The rain") for c in book.chapters), [c.text[:30] for c in book.chapters])
+
     def test_unknown_file_type(self):
         p = self.tmp / "book.rtf"
         p.write_text("{\\rtf1}")
@@ -234,6 +251,8 @@ class RunTests(unittest.TestCase):
         result = audiobook.run(p, self.data, self.voice.url, self.out_dir, steps.append, lambda: False)
         mp3s = [f for f in result["files"] if f.endswith(".mp3")]
         self.assertEqual(len(mp3s), 2)
+        # The harness serves only [A-Za-z0-9._/-] paths, so no spaces in the names
+        self.assertTrue(all(re.fullmatch(r"[A-Za-z0-9._/-]+", f) for f in result["files"]), result["files"])
         self.assertTrue(result["files"][-1].endswith(".m3u"))
         self.assertIn("The River Book", result["message"])
         # No word timings asked for, the chosen voice and speed, the book announced once
