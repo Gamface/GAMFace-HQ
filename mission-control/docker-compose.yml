@@ -58,6 +58,10 @@ services:
       # Brain: shared memory + canon in Postgres, served to outside clients at /mcp
       DATABASE_URL: postgres://agentos:${BRAIN_DB_PASSWORD:?Set BRAIN_DB_PASSWORD in .env (openssl rand -hex 32)}@brain-db:5432/agent_brain
       BRAIN_PUBLIC_URL: http://localhost:3010/mcp
+      # Jarvis's model comparison with openset-llm's tests (models.compare, openset: true):
+      # their prompts and problems (mounted below) and the sandboxed grader for the coding answers
+      OPENSET_BENCH: /openset-bench
+      BENCH_GRADER_URL: http://bench-grader:3070
     depends_on:
       brain-db:
         condition: service_healthy
@@ -65,11 +69,13 @@ services:
       - .:/app
       # Your Obsidian vault (VAULT_DIR in .env; a NAS share mounted in WSL works too)
       - ${VAULT_DIR:-/mnt/c/Users/aldra/Documents/ObsidianVault}:/vault
+      # openset-llm's bench folder: prompts and problems for models.compare (read-only)
+      - ${OPENSET_BENCH_DIR:-../../openset-llm/bench}:/openset-bench:ro
       # - ~/code:/workspaces
     # Published on localhost only; port 3008 is taken by jarvis-harness
     ports:
       - "127.0.0.1:3010:3008"
-    networks: [default, render, tools]
+    networks: [default, render, tools, grader]
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3008/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 15s
@@ -250,6 +256,32 @@ services:
     networks: [tools, tools-out]
     restart: unless-stopped
 
+  # Grades the coding answers in Jarvis's model comparison (models.compare with openset: true)
+  # with openset-llm's own bench/evaluate.py. It runs code the models wrote, so it's boxed in:
+  # its only network is a private one to the harness (no internet), a read-only filesystem
+  # with a small /tmp, no capabilities, and memory, CPU and process caps.
+  bench-grader:
+    image: python:3.12-slim
+    command: ["python", "-B", "/grader/server.py"]
+    user: "65534:65534"
+    environment:
+      OPENSET_BENCH: /openset-bench
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ./bench-grader:/grader:ro
+      # openset-llm's bench folder (a clone of github.com/opensetlabs/openset-llm next to gamface-hq)
+      - ${OPENSET_BENCH_DIR:-../../openset-llm/bench}:/openset-bench:ro
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 3g
+    cpus: 2
+    pids_limit: 128
+    networks: [grader]
+    restart: unless-stopped
+
   ui:
     image: node:22-bookworm-slim
     working_dir: /app/ui
@@ -275,6 +307,9 @@ networks:
     internal: true
   # Private: the harness and the tools service only
   tools:
+    internal: true
+  # Private: the harness and the bench grader only
+  grader:
     internal: true
   # The tools service's way out to the internet (nothing else is on it)
   tools-out: {}
