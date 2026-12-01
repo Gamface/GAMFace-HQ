@@ -32,6 +32,7 @@ interface ListReply {
   writer: string;
   pdf: boolean;
   pictures: boolean;
+  voice: boolean;
   trims: string[];
   vault?: boolean;
 }
@@ -753,6 +754,148 @@ function ArtPanel({ book, onChange, busy }: { book: Book; onChange: (b: Book) =>
   );
 }
 
+// --- Audiobook panel --------------------------------------------------------------
+
+const VOICES: Record<string, string> = {
+  af_heart: "Heart (US, female)",
+  af_bella: "Bella (US, female)",
+  af_nicole: "Nicole (US, female, soft)",
+  af_sarah: "Sarah (US, female)",
+  af_sky: "Sky (US, female)",
+  am_adam: "Adam (US, male)",
+  am_michael: "Michael (US, male)",
+  am_fenrir: "Fenrir (US, male)",
+  am_puck: "Puck (US, male)",
+  bf_emma: "Emma (UK, female)",
+  bf_isabella: "Isabella (UK, female)",
+  bm_george: "George (UK, male)",
+  bm_lewis: "Lewis (UK, male)",
+};
+
+function AudiobookPanel({ book, available, onRefresh }: { book: Book; available: boolean; onRefresh: () => void }) {
+  const [voice, setVoice] = useState("bm_george");
+  const [busy, setBusy] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const stopRef = useRef(false);
+
+  const speakChapter = async (n: number): Promise<boolean> => {
+    setBusy(n);
+    setError(null);
+    try {
+      await send("POST", `/api/books/${book.id}/chapters/${n}/speak`, { voice });
+      onRefresh();
+      return true;
+    } catch (e) {
+      setError(`Chapter ${n + 1}: ${errText(e)}`);
+      return false;
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const generateAll = async () => {
+    stopRef.current = false;
+    setError(null);
+    for (let n = 0; n < book.chapters.length; n++) {
+      if (stopRef.current) break;
+      if (!book.chapters[n].text?.trim()) continue;
+      const ok = await speakChapter(n);
+      if (!ok) break;
+    }
+  };
+
+  const removeAudio = async (n: number) => {
+    try {
+      await send("DELETE", `/api/books/${book.id}/chapters/${n}/speak`);
+      onRefresh();
+    } catch (e) {
+      setError(errText(e));
+    }
+  };
+
+  const textChapters = book.chapters.filter((c) => c.text?.trim());
+  const doneCount = book.chapters.filter((c) => c.audio).length;
+
+  if (!available) {
+    return (
+      <section className="rounded border border-slate-800 p-3 space-y-1">
+        <h3 className="text-sm font-medium text-slate-200">Audiobook</h3>
+        <p className="text-[11px] text-slate-500">Set VOICE_URL in .env to narrate this book (Kokoro voice service).</p>
+      </section>
+    );
+  }
+
+  return (
+    <section className="rounded border border-slate-800 p-3 space-y-3">
+      <div className="flex items-center gap-2">
+        <h3 className="text-sm font-medium text-slate-200 flex-1">Audiobook</h3>
+        {doneCount > 0 && (
+          <span className="text-[11px] text-emerald-400">
+            {doneCount} of {textChapters.length} narrated
+          </span>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-2 text-xs text-slate-400">
+          Voice
+          <select value={voice} onChange={(e) => setVoice(e.target.value)} className="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs text-slate-200">
+            {Object.entries(VOICES).map(([id, label]) => (
+              <option key={id} value={id}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        {busy === null ? (
+          <button disabled={!textChapters.length} onClick={() => void generateAll()} className={quiet}>
+            Narrate all
+          </button>
+        ) : (
+          <button
+            onClick={() => {
+              stopRef.current = true;
+            }}
+            className={`${btn} border border-rose-800 text-rose-300 hover:bg-rose-950`}
+          >
+            Stop after this chapter
+          </button>
+        )}
+      </div>
+      {error && <p className="text-xs text-rose-300">{error}</p>}
+      <div className="space-y-1">
+        {book.chapters.map((ch, n) => {
+          if (!ch.text?.trim()) return null;
+          const isGenerating = busy === n;
+          return (
+            <div key={n} className={`flex items-center gap-2 rounded px-2 py-1.5 ${isGenerating ? "bg-cyan-950/30 border border-cyan-900" : "border border-slate-800/50"}`}>
+              <span className="text-[11px] text-slate-500 w-5 text-right shrink-0">{n + 1}</span>
+              <span className="flex-1 text-xs text-slate-300 truncate">{ch.title}</span>
+              {isGenerating ? (
+                <span className="text-[11px] text-cyan-300 shrink-0">Narrating…</span>
+              ) : ch.audio ? (
+                <>
+                  <audio src={fileUrl(ch.audio)} controls preload="none" className="h-6 w-36 shrink-0" />
+                  <a href={fileUrl(ch.audio, true)} className="text-[11px] text-cyan-400 hover:text-cyan-300 shrink-0" title="Download WAV">
+                    ↓
+                  </a>
+                  <button onClick={() => void removeAudio(n)} className="text-[10px] text-slate-500 hover:text-rose-300 shrink-0" title="Remove audio">
+                    ✕
+                  </button>
+                </>
+              ) : (
+                <button disabled={busy !== null} onClick={() => void speakChapter(n)} className="text-[11px] text-slate-500 hover:text-cyan-300 disabled:opacity-40 shrink-0">
+                  Narrate
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {textChapters.length === 0 && <p className="text-xs text-slate-500">Write at least one chapter first.</p>}
+    </section>
+  );
+}
+
 // --- One book --------------------------------------------------------------------
 
 function BookView({ id, meta, onGone, onChanged }: { id: string; meta: ListReply | null; onGone: () => void; onChanged: () => void }) {
@@ -950,6 +1093,7 @@ function BookView({ id, meta, onGone, onChanged }: { id: string; meta: ListReply
       )}
 
       {hasText && <KdpPanel book={book} trims={meta?.trims ?? ["6x9"]} available={meta?.pdf !== false} />}
+      {hasText && book.kind !== "puzzle" && <AudiobookPanel book={book} available={Boolean(meta?.voice)} onRefresh={load} />}
       {book.bible && <ListingPanel book={book} onChange={update} />}
       {book.kind !== "puzzle" && <SourcesPanel book={book} onChange={update} busy={busy} />}
       {book.kind === "picture" && book.bible && <ArtPanel key={`${book.art?.style}|${book.art?.characters}`} book={book} onChange={update} busy={busy} />}

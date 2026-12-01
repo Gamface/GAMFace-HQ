@@ -21,6 +21,9 @@ RUN pip install --no-cache-dir -r requirements.txt \
 ENV TORCH_HOME=/models/torch
 RUN python -c "import torchaudio; torchaudio.pipelines.HDEMUCS_HIGH_MUSDB_PLUS.get_model(); print('Demucs ready')"
 
+# pypdf: text from PDFs for audiobooks (its own layer, so adding it keeps the cached ones above)
+RUN pip install --no-cache-dir "pypdf>=4,<6"
+
 COPY server.py ./
 COPY mcstudio ./mcstudio
 COPY tests ./tests

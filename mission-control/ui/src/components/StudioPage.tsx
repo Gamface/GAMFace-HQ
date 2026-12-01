@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getJson, send } from "../api";
 import { HARNESS_URL } from "../config";
+import AudiobookStudio from "./AudiobookStudio";
 import PictureStudio from "./PictureStudio";
 import VideoStudio from "./VideoStudio";
 
@@ -678,7 +679,7 @@ export default function StudioPage() {
   const [selected, setSelected] = useState<string | "new" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [upload, setUpload] = useState<string | null>(null);
-  const [mode, setMode] = useState<"music" | "video" | "pictures">("music");
+  const [mode, setMode] = useState<"music" | "video" | "pictures" | "audiobook">("music");
   const load = useCallback(() => {
     Promise.all([getJson<Health>("/api/studio/health"), getJson<{ songs: Song[] }>("/api/studio/songs"), getJson<{ jobs: Job[] }>("/api/studio/jobs"), getJson<{ outputs: Output[] }>("/api/studio/outputs")])
       .then(([h, s, j, o]) => {
@@ -799,14 +800,16 @@ export default function StudioPage() {
         {error && <p className="text-xs text-rose-300 rounded border border-rose-900 bg-rose-950/40 px-3 py-2">{error}</p>}
 
         <div className="flex gap-1.5" role="tablist" aria-label="Studio mode">
-          {(["music", "video", "pictures"] as const).map((m) => (
+          {(["music", "video", "pictures", "audiobook"] as const).map((m) => (
             <button key={m} role="tab" aria-selected={mode === m} onClick={() => setMode(m)} className={`${btn} border text-sm ${mode === m ? "border-cyan-600 bg-cyan-950 text-cyan-300" : "border-slate-700 text-slate-400 hover:bg-slate-800"}`}>
-              {m === "music" ? "♪ Music studio" : m === "video" ? "▶ Video studio" : "🖼 Pictures"}
+              {m === "music" ? "♪ Music studio" : m === "video" ? "▶ Video studio" : m === "pictures" ? "🖼 Pictures" : "📖 Audiobook"}
             </button>
           ))}
         </div>
 
-        {mode === "pictures" ? (
+        {mode === "audiobook" ? (
+          <AudiobookStudio voice={Boolean(health?.voice)} onJob={load} />
+        ) : mode === "pictures" ? (
           <PictureStudio comfy={Boolean(health?.comfy)} upscaleReady={Boolean(health?.upscaleModels?.length)} folders={health?.sharedFolders ?? []} onJob={load} />
         ) : mode === "video" ? (
           <VideoStudio songs={songs} onJob={load} comfy={Boolean(health?.comfy)} voice={Boolean(health?.voice)} stockKeys={health?.stock} />

@@ -12,14 +12,14 @@ import time
 import traceback
 from pathlib import Path
 
-from . import analyze, audio, automate, daw, karaoke, pictures, separate, sheet, videojobs
+from . import analyze, audio, audiobook, automate, daw, karaoke, pictures, separate, sheet, videojobs
 from .js import context as js_context
 from .comfy import STEM_NODE, STEMS, UPSCALE_DOWNLOAD, Comfy, ComfyError, audio_files, edit_workflow, image_files, song_workflow, split_workflow, upscale_workflow
 from .store import DATA, Jobs, Library, slug
 
 MUSIC_KINDS = ("split", "song", "vocals", "practice", "karaoke", "sheet", "daw")
 PICTURE_KINDS = ("upscale", "edit")
-KINDS = MUSIC_KINDS + PICTURE_KINDS + videojobs.VIDEO_KINDS
+KINDS = MUSIC_KINDS + PICTURE_KINDS + videojobs.VIDEO_KINDS + ("audiobook",)
 
 
 class Worker:
@@ -78,6 +78,8 @@ class Worker:
                 automate.ensure_comfy(self.comfy, self.data, lambda t: self.progress(job, t))
             if job["type"] in videojobs.VIDEO_KINDS:
                 result = videojobs.run(job["type"], job["params"], self.data, lambda t: self.progress(job, t))
+            elif job["type"] == "audiobook":
+                result = audiobook.run(job["params"], self.data, self.voice_url, lambda title: self.out_dir("audiobook", title, job), lambda t: self.progress(job, t), self.cancelled(job))
             else:
                 result = getattr(self, f"do_{job['type']}")(job, **job["params"])
             self.jobs.update(job, status="done", progress="", result=result, finishedAt=int(time.time() * 1000))
@@ -476,8 +478,8 @@ class Worker:
 
 def job_title(kind: str, params: dict, library: Library) -> str:
     song = library.get(str(params.get("song", ""))) if params.get("song") else None
-    name = str(params.get("title") or "") or (song["title"] if song else Path(str(params.get("picture") or "")).name or str(params.get("prompt") or "")[:60])
-    labels = {"split": "Split", "song": "New song", "vocals": "Add vocals", "upscale": "Upscale 4x", "edit": "Repaint", "practice": "Practice", "karaoke": "Karaoke", "sheet": "Sheet music", "daw": "DAW stems", **videojobs.LABELS}
+    name = str(params.get("title") or "") or (song["title"] if song else Path(str(params.get("picture") or params.get("book") or "")).name or str(params.get("prompt") or "")[:60])
+    labels = {"split": "Split", "song": "New song", "vocals": "Add vocals", "upscale": "Upscale 4x", "edit": "Repaint", "practice": "Practice", "karaoke": "Karaoke", "sheet": "Sheet music", "daw": "DAW stems", "audiobook": "Audiobook", **videojobs.LABELS}
     return labels[kind] + (f": {name[:60]}" if name else "")
 
 
@@ -487,6 +489,8 @@ def check_params(kind: str, p: dict, library: Library) -> str | None:
         return f"Unknown job type (one of {', '.join(KINDS)})"
     if kind in videojobs.VIDEO_KINDS:
         return videojobs.check(kind, p, library)
+    if kind == "audiobook":
+        return audiobook.check(p, library.root.parent)
     if kind in PICTURE_KINDS:
         try:
             src = pictures.path_of(str(p.get("picture", "")), library.root.parent)
