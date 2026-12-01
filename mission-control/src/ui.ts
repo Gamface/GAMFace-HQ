@@ -1003,7 +1003,16 @@ async function useTools(task: Task, request: string, signal: AbortSignal, push: 
         if (refusal) return { text: `Not done: ${refusal}. Don't try this call again; answer with what you have.`, isError: true, ms: 0 };
         hive.log("tools", "approved", `${server}.${tool} ${shown.slice(0, 120)}`, task.id);
       }
-      const out = await tools.call(server, tool, args, { approved: Boolean(ask) });
+      // A tool call has its own time limit (its server's timeoutMs: hours for a model comparison or a
+      // long render), so it doesn't count against the card's
+      const timers = taskTimers.get(task.id);
+      timers?.pause();
+      let out: Awaited<ReturnType<typeof tools.call>>;
+      try {
+        out = await tools.call(server, tool, args, { approved: Boolean(ask) });
+      } finally {
+        timers?.resume();
+      }
       if (out.media?.length) {
         const names = saveToolMedia(task, `${server}-${typeof args.prompt === "string" ? args.prompt : tool}`, out.media);
         // Pictures the picture tool makes also land in the Studio's Pictures, ready to edit there
