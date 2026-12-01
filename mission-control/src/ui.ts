@@ -1710,8 +1710,9 @@ async function runBackgroundJob() {
 // written waits for that chapter, never for the whole book. See src/hq/books.ts.
 const books = new BookStore(path.join(DATA_DIR, "books"));
 // Books and plays are also written into the vault as Markdown (Books/<Title>/, Plays/<Title>/),
-// a few seconds after each change; VAULT_BOOKS=off turns it off. See hq/book-vault.ts.
-const bookVault = new BookVault(process.env.VAULT_BOOKS === "off" ? "" : OBSIDIAN_VAULT, {
+// a few seconds after each change. Off unless VAULT_BOOKS=on: books and plays belong to Jarvis
+// Studio on the S8, whose vault sync would otherwise see two writers. See hq/book-vault.ts.
+const bookVault = new BookVault(process.env.VAULT_BOOKS === "on" ? OBSIDIAN_VAULT : "", {
   mapFile: path.join(DATA_DIR, "books-vault.json"),
   cover: (b) => {
     const c = bookCover(b);
@@ -1759,6 +1760,8 @@ const bookModel: BookModel = {
 
 /** Messages you on Telegram (the first allowed chat) when Telegram is on. */
 function tellOwner(text: string) {
+  // Off unless HQ_TELEGRAM_ALERTS=on: Telegram belongs to Jarvis Studio on the S8
+  if (process.env.HQ_TELEGRAM_ALERTS !== "on") return;
   const chat = [...TELEGRAM_ALLOWED][0];
   if (telegram && chat) telegram.send(chat, text).catch((e) => hive.log("telegram", "error", String(e)));
 }
@@ -2680,7 +2683,7 @@ app.get("/api/books", (req, res) => {
 
 // Writes every book and play into the vault now (they're also written after each change)
 app.post("/api/books/vault", requireToken, (_req, res) => {
-  if (!bookVault.enabled()) return res.status(400).json({ error: "The vault isn't there (VAULT_DIR in .env, and is the NAS mounted?), or VAULT_BOOKS=off" });
+  if (!bookVault.enabled()) return res.status(400).json({ error: "The vault isn't there (VAULT_DIR in .env, and is the NAS mounted?), or VAULT_BOOKS isn't on in .env (books and plays belong to Jarvis Studio on the S8 by default)" });
   res.json(bookVault.writeAll(books.list()));
 });
 
@@ -4759,7 +4762,8 @@ function vaultInboxTick() {
     notices.add("vault", `vault:${n.path}`, `New card from your vault note “${n.title}” (tagged #hq/task).`);
     hive.log("planner", "vault", `card from ${n.path}`, made.task.id);
   }
-  for (const n of playIdeas(OBSIDIAN_VAULT)) {
+  // Plays/Ideas → plays only with VAULT_PLAY_IDEAS=on (plays belong to Jarvis Studio on the S8)
+  for (const n of process.env.VAULT_PLAY_IDEAS === "on" ? playIdeas(OBSIDIAN_VAULT) : []) {
     const key = `play:${n.path}`;
     if (automationsDone.has(key)) continue;
     const made = newBook({ kind: "play", playFormat: wantsScreenplay(n.body) ? "screen" : "stage", brief: n.body.slice(0, 6000), title: n.title });
@@ -4837,7 +4841,8 @@ function startAutomations() {
 app.get("/api/automations", (_req, res) => {
   res.json({
     health: healthWatch.status(),
-    vaultInbox: { on: process.env.VAULT_INBOX !== "off" && vaultMounted(), lastScan: autoState.lastVaultScan || null },
+    vaultInbox: { on: process.env.VAULT_INBOX !== "off" && vaultMounted(), playIdeas: process.env.VAULT_PLAY_IDEAS === "on", lastScan: autoState.lastVaultScan || null },
+    telegramAlerts: process.env.HQ_TELEGRAM_ALERTS === "on",
     codexNightly: { at: process.env.CODEX_NIGHTLY || null, next: autoState.codexNext, running: autoState.codexRunning, on: Boolean(CODEX_URL && process.env.CODEX_NIGHTLY) },
     booksInVault: bookVault.enabled(),
   });

@@ -408,12 +408,12 @@ export default function RoutinesPage() {
                         schedule: x.schedule,
                         timezone: BROWSER_TZ,
                         targetAgent: x.targetAgent,
-                        deliverTo: data.deliveries.telegram ? "telegram" : "dashboard",
+                        deliverTo: "dashboard",
                         allowedSites: x.allowedSites ?? [],
                         enabled: true,
                         project: proj.target ?? null,
                       }),
-                    `Added “${x.name}” (${x.schedule}${data.deliveries.telegram ? ", to Telegram" : ""}). Edit it below to change the time or wording.`,
+                    `Added “${x.name}” (${x.schedule}, to the dashboard). Edit it below to change the time, wording or where it goes.`,
                   )
                 }
                 className="px-3 py-1 rounded-md border border-slate-700 text-slate-200 hover:bg-slate-800 shrink-0"

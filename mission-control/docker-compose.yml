@@ -25,9 +25,13 @@ services:
       TELEGRAM_ALLOWED_CHAT_IDS: ${TELEGRAM_ALLOWED_CHAT_IDS:-}
       # Your Obsidian vault (mounted below)
       OBSIDIAN_VAULT: /vault
-      # Books and plays are written into the vault's Books/ and Plays/ folders; "off" stops it
-      VAULT_BOOKS: ${VAULT_BOOKS:-on}
-      # Notes tagged #hq/task become cards, Plays/Ideas notes become plays; "off" stops it
+      # Books, plays and Telegram belong to Jarvis Studio on the S8, so HQ leaves them alone unless
+      # these are "on": books and plays written into the vault's Books/ and Plays/ folders, Plays/Ideas
+      # notes turned into plays, and HQ's automation alerts on Telegram
+      VAULT_BOOKS: ${VAULT_BOOKS:-off}
+      VAULT_PLAY_IDEAS: ${VAULT_PLAY_IDEAS:-off}
+      HQ_TELEGRAM_ALERTS: ${HQ_TELEGRAM_ALERTS:-off}
+      # Notes tagged #hq/task become cards; "off" stops it
       VAULT_INBOX: ${VAULT_INBOX:-on}
       # Run the unchecked lines of the vault note HQ/Codex queue.md at this time each night (e.g. 02:30); empty = off
       CODEX_NIGHTLY: ${CODEX_NIGHTLY:-}
