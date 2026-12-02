@@ -424,6 +424,27 @@ projects so you can review or undo what Codex changed. If jobs fail with sandbox
 `CODEX_SANDBOX=danger-full-access` in `.env`: the container itself, with only `~/code` in it, is
 then the boundary. Tests: `docker compose run --rm codex node --test test.mjs`.
 
+## Fast web research (web.research)
+
+Jarvis's `web.research` tool researches a question on the live web and answers with sources: a
+short summary and a table (prices, competitors, Amazon/KDP niches, facts). Ask him things like
+*"research the best podcast mics under $100, as a table with price and link"*. It's read-only,
+so routines can use it (the **Book niche scout** routine does).
+
+- **Local first:** the `webagent` service ([firecrawl/web-agent](https://github.com/firecrawl/web-agent),
+  MIT, pinned) searches and reads several pages at once. Firecrawl's service fetches the pages
+  (`FIRECRAWL_API_KEY` in `.env`, from firecrawl.dev) and your Ollama model does the thinking
+  (`WEBAGENT_MODEL`, default `qwen3:14b`; it needs good tool calling, so run `models.compare`
+  and pick one that passes both JSON checks).
+- **ChatGPT as the fallback:** if web-agent isn't set up, fails, takes over 10 minutes or comes
+  back with next to nothing, the Codex worker researches it instead with live web search on your
+  ChatGPT login (`codex exec --search`, read-only, in an empty folder, no project touched).
+- The answer says which one answered. Questions go to Firecrawl or OpenAI, so a question built
+  from your private notes asks first, like any tool.
+- It can't use your logins or do anything on a site: that's still the **browser agent**.
+- Without `FIRECRAWL_API_KEY`, `web.research` uses Codex only. The webagent image is built from
+  GitHub the first time (`docker compose up -d --build webagent`).
+
 ## Books: novels, ebooks, picture books, puzzle books and plays
 
 **Plays.** Pick **Play / screenplay** on New book, then a **stage play** (12 scenes of about

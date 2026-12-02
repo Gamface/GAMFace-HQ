@@ -17,6 +17,7 @@ writeFileSync(
   `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "codex-cli 0.0-test"; exit 0; fi
 if [ "$1" = "login" ]; then [ -f "${root}/in" ] && { echo "Logged in using ChatGPT"; exit 0; } || { echo "Not logged in"; exit 1; }; fi
+echo "$@" >> "${root}/args"
 dir=""; out=""; prev=""
 for a in "$@"; do [ "$prev" = "-C" ] && dir="$a"; [ "$prev" = "-o" ] && out="$a"; prev="$a"; last="$a"; done
 echo '{"type":"item.completed","item":{"type":"command_execution","command":"ls -la"}}'
@@ -71,5 +72,23 @@ test("a job: refused until signed in, then runs in the project and reports the r
   assert.deepEqual(j.log, ["command_execution: ls -la", "file_change: add hello.txt"]);
   const { readFileSync } = await import("node:fs");
   assert.equal(readFileSync(path.join(ws, "my-app", "hello.txt"), "utf8").trim(), "--add a hello file", "a task starting with -- is the prompt, not an option");
+
+  // Web research: read-only, with live search, in its own folder (not a project)
+  assert.equal((await post("/research", { question: "short" })).status, 400);
+  r = await post("/research", { question: "best podcast microphones under $100 in 2026", format: "a table: mic, price, why" });
+  assert.equal(r.status, 201);
+  const rid = (await r.json()).id;
+  for (let i = 0; i < 50; i++) {
+    j = await (await fetch(`${base}/jobs/${rid}`)).json();
+    if (!["queued", "running"].includes(j.status)) break;
+    await new Promise((res) => setTimeout(res, 100));
+  }
+  assert.equal(j.status, "done", JSON.stringify(j));
+  assert.deepEqual([j.kind, j.project, j.changed], ["research", "research", []]);
+  const args = readFileSync(path.join(root, "args"), "utf8");
+  const call = args.slice(args.lastIndexOf("exec --skip-git-repo-check"));
+  assert.match(call, /^exec --skip-git-repo-check -s read-only --search -C \S+research\/[a-f0-9]{12} /);
+  assert.match(call, /best podcast microphones under \$100 in 2026[\s\S]*a table: mic, price, why[\s\S]*source URL/);
+  assert.doesNotMatch(args.slice(0, args.lastIndexOf("exec --skip-git-repo-check")), /--search/, "coding jobs don't get web search");
   server.close();
 });

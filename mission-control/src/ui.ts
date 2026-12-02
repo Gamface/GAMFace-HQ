@@ -21,6 +21,7 @@ import { runBrowserAgent } from "./hq/browser-agent";
 import { runToolAgent } from "./hq/tool-agent";
 import { BookVault } from "./hq/book-vault";
 import { modelTools } from "./hq/model-bench";
+import { webTools } from "./hq/web-research";
 import { Done, HealthWatch, codexChores, nextAt, playIdeas, taskNotes, wantsScreenplay } from "./hq/automations";
 import { LiveSessions, isNoise, liveTurn, type LiveDeps, type LiveEvent } from "./hq/live";
 import { studioTools, writeLyrics } from "./hq/studio-tools";
@@ -198,11 +199,23 @@ const TOOLS_URL = process.env.TOOLS_URL || "";
 // The music studio's own tools for Jarvis (find and add tracks, lyrics, vocals, songs) run here
 // Coding jobs on your ChatGPT subscription: the Codex worker (codex/, docker-compose.yml)
 const CODEX_URL = (process.env.CODEX_URL || "").replace(/\/+$/, "");
+// Fast web research (firecrawl/web-agent), when FIRECRAWL_API_KEY is set: see hq/web-research.ts
+const WEBAGENT_URL = process.env.FIRECRAWL_API_KEY ? (process.env.WEBAGENT_URL || "").replace(/\/+$/, "") : "";
 // Jarvis's book tools (cover colours, the ebook cover) run here too
 const tools = new ToolsClient(TOOLS_URL.replace(/\/+$/, ""), [
   ...(CODEX_URL ? [codexTools()] : []),
   ...(STUDIO_URL ? [studioTools({ studio: studioFetch, chat: roleJson("planner"), cardFile: (name) => files.read(name), look: lookAtPicture })] : []),
   booksTools(),
+  // Fast web research: web-agent on a local model first, Codex web search (ChatGPT) as the fallback
+  ...(WEBAGENT_URL || CODEX_URL
+    ? [
+        webTools({
+          webagent: WEBAGENT_URL ? (sub, init) => webagentFetch(sub, init) : null,
+          codex: CODEX_URL ? (sub, init) => codexFetch(sub, init) : null,
+          localModel: process.env.WEBAGENT_MODEL || "qwen3:14b",
+        }),
+      ]
+    : []),
   // Jarvis compares local models himself (models.compare): speed, fit, JSON, writing
   modelTools(OLLAMA_BASE_URL.replace(/\/+$/, ""), () => models.resolve("planner").ref),
 ]);
@@ -3001,6 +3014,19 @@ app.delete("/api/books/:id/chapters/:n/speak", requireToken, (req, res) => {
 });
 
 /** The Codex worker: coding jobs in ~/code, signed in with your ChatGPT account. */
+/** The webagent service (firecrawl/web-agent's API). Research takes minutes on a local model. */
+async function webagentFetch(sub: string, init: { method?: string; body?: unknown } = {}): Promise<unknown> {
+  const r = await fetch(`${WEBAGENT_URL}${sub}`, {
+    method: init.method ?? "GET",
+    headers: { "Content-Type": "application/json" },
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    signal: AbortSignal.timeout(12 * 60_000),
+  });
+  const data = (await r.json().catch(() => ({}))) as { error?: string };
+  if (!r.ok) throw new Error(data.error ?? `web-agent answered ${r.status}`);
+  return data;
+}
+
 async function codexFetch(sub: string, init: { method?: string; body?: unknown } = {}): Promise<unknown> {
   let r: globalThis.Response;
   try {

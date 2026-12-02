@@ -291,10 +291,9 @@ const SUGGESTED: { name: string; what: string; schedule: string; targetAgent: st
     name: "Book niche scout",
     what: "3 Amazon Kindle niches with competition and a book idea for each",
     schedule: "every monday at 9am",
-    targetAgent: "browser",
-    allowedSites: ["amazon.com"],
+    targetAgent: "tools",
     prompt:
-      "Find 3 under-served Amazon Kindle niches for the kinds of books I make (cozy mysteries, children's picture books, puzzle books, plays). For each: the search phrase buyers use, 3 competing titles with price and number of reviews, " +
+      "Use web.research (format: a table per niche: search phrase, competing title, price, number of reviews, link). Find 3 under-served Amazon Kindle niches for the kinds of books I make (cozy mysteries, children's picture books, puzzle books, plays). For each: the search phrase buyers use, 3 competing titles with price and number of reviews, " +
       "and a book idea that would stand out (title, one-sentence brief, kind of book). End with the one you'd pick and why.",
   },
   {

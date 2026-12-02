@@ -35,6 +35,10 @@ services:
       VAULT_INBOX: ${VAULT_INBOX:-on}
       # Run the unchecked lines of the vault note HQ/Codex queue.md at this time each night (e.g. 02:30); empty = off
       CODEX_NIGHTLY: ${CODEX_NIGHTLY:-}
+      # Fast web research (web.research): the webagent service below, used when FIRECRAWL_API_KEY is set
+      FIRECRAWL_API_KEY: ${FIRECRAWL_API_KEY:-}
+      WEBAGENT_URL: http://webagent:3000
+      WEBAGENT_MODEL: ${WEBAGENT_MODEL:-qwen3:14b}
       # Real browsing for the browser agent (live view in the dashboard's Browser tab)
       BROWSER_CDP_URL: http://browser:9222
       BROWSER_MAX_STEPS: ${BROWSER_MAX_STEPS:-10}
@@ -69,7 +73,7 @@ services:
     # Published on localhost only; port 3008 is taken by jarvis-harness
     ports:
       - "127.0.0.1:3010:3008"
-    networks: [default, render, tools]
+    networks: [default, render, tools, webagent]
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3008/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 15s
@@ -234,6 +238,26 @@ services:
     networks: [render, codex-out]
     restart: unless-stopped
 
+  # Fast web research for Jarvis's web.research (firecrawl/web-agent, MIT, pinned): search, scrape
+  # and parallel workers, with Firecrawl's service fetching pages (FIRECRAWL_API_KEY in .env) and
+  # your local Ollama model thinking (WEBAGENT_MODEL). When it fails, HQ falls back to Codex web
+  # search on your ChatGPT login. Only the harness talks to it.
+  webagent:
+    build:
+      context: https://github.com/firecrawl/web-agent.git#ad4bedca12ddcd1c50635e2d37abb1eedb920703:agent-templates/express
+    environment:
+      FIRECRAWL_API_KEY: ${FIRECRAWL_API_KEY:-}
+      # Ollama's OpenAI-style endpoint on the PC, through the "openai" provider
+      MODEL: openai:${WEBAGENT_MODEL:-qwen3:14b}
+      OPENAI_API_KEY: ollama
+      OPENAI_BASE_URL: ${WEBAGENT_BASE_URL:-http://host.docker.internal:11435/v1}
+      PORT: "3000"
+      LOG: "0"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks: [webagent, webagent-out]
+    restart: unless-stopped
+
   # Tools for the agents: the MCP servers listed in tools/tools.json. Its own networks:
   # one to the harness only, one out to the internet for the tools. It sees none of
   # your files and none of Mission Control's keys; tool API keys go in tools/.env.
@@ -282,6 +306,11 @@ networks:
   studio-out: {}
   # The Codex worker's way out to OpenAI
   codex-out: {}
+  # Private: the harness and the web research service only
+  webagent:
+    internal: true
+  # The web research service's way out to Firecrawl (and to Ollama on the PC)
+  webagent-out: {}
 
 volumes:
   codex_home:
