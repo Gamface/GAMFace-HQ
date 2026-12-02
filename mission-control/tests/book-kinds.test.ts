@@ -360,19 +360,33 @@ test("KDP: gutter by page count, spine and cover size by paper", () => {
   assert.match(cover, /<p>Second &lt;b&gt;para&lt;\/b&gt;\.<\/p>/);
   assert.match(cover, new RegExp(`\\.spine \\{ left: ${BLEED + 6}in; width: 0\\.676in;`));
   assert.match(cover, /class="spine-text"[^>]*>Tide &amp; Time<span> · M\. Keeper/);
+  assert.match(cover, /<div class="back"><h2>Tide &amp; Time<\/h2>/);
+  const tagged = coverHtml(s, { title: "Tide & Time", author: "M. Keeper", tagline: "The sea keeps what you <lose>.", blurb: "First para." });
+  assert.match(tagged, /<div class="back"><h2 class="tagline">The sea keeps what you &lt;lose&gt;\.<\/h2><p>First para\.<\/p>/);
 });
 
 test("KDP: listings keep only the HTML KDP accepts and drop banned keywords", () => {
   assert.equal(cleanDescription('<p class="x" onclick="evil()">Hi <a href="x">there</a><script>bad()</script></p><img src=x>'), "<p>Hi there</p>");
-  const l = parseListing({
+  const good = {
     description: `<p>${"Learn to bake real bread at home. ".repeat(5)}</p>`,
-    backCover: "Back.",
+    tagline: "“Your kitchen is already a bakery.”",
+    backCover: "Bake bread. ".repeat(20),
     keywords: ["sourdough for beginners", "free bread book", "Bestseller baking", "artisan bread", 5],
     categories: ["Cookbooks › Baking › Bread"],
-  });
+  };
+  const l = parseListing(good);
   assert.ok(!("error" in l));
   assert.deepEqual(l.keywords, ["sourdough for beginners", "artisan bread"]);
+  assert.equal(l.tagline, "Your kitchen is already a bakery.");
   assert.deepEqual(parseListing({ description: "<p>short</p>" }), { error: "The listing had no usable description" });
+});
+
+test("KDP: a listing must have a back-cover tagline and blurb", () => {
+  const base = { description: `<p>${"Learn to bake real bread at home. ".repeat(5)}</p>`, tagline: "Bread, at last.", backCover: "Bake bread. ".repeat(20) };
+  assert.deepEqual(parseListing({ ...base, tagline: "" }), { error: "The listing had no back-cover tagline" });
+  assert.deepEqual(parseListing({ ...base, tagline: " “ ” " }), { error: "The listing had no back-cover tagline" });
+  assert.deepEqual(parseListing({ ...base, backCover: undefined }), { error: "The listing had no usable back-cover blurb" });
+  assert.deepEqual(parseListing({ ...base, backCover: "Back." }), { error: "The listing had no usable back-cover blurb" });
 });
 
 test("Books: a listing kit runs as the next step and doesn't reopen a finished book", async () => {
@@ -384,7 +398,7 @@ test("Books: a listing kit runs as the next step and doesn't reopen a finished b
   assert.deepEqual(nextStep(b), { kind: "listing" });
   const model: BookModel = {
     write: async () => ({ text: "", ref: "f" }),
-    json: async () => ({ json: { description: `<p>${"A clear, honest description. ".repeat(6)}</p>`, backCover: "Back", keywords: ["a b"], categories: [] }, ref: "f" }),
+    json: async () => ({ json: { description: `<p>${"A clear, honest description. ".repeat(6)}</p>`, tagline: "Read this.", backCover: "A clear back cover. ".repeat(10), keywords: ["a b"], categories: [] }, ref: "f" }),
     contextChars: () => 16000,
   };
   await runStep(b, { kind: "listing" }, model, new AbortController().signal);

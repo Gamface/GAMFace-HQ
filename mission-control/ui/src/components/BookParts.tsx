@@ -46,6 +46,7 @@ export interface SourceInfo {
 
 export interface Listing {
   description: string;
+  tagline?: string;
   backCover: string;
   keywords: string[];
   categories: string[];
@@ -330,7 +331,14 @@ export function ListingPanel({ book, onChange }: { book: Book; onChange: (b: Boo
           </div>
           <div>
             <div className="flex items-center gap-2 mb-1">
-              <span className="text-slate-400 flex-1">Back cover</span>
+              <span className="text-slate-400 flex-1">Back cover tagline</span>
+              {l.tagline && <Copy text={l.tagline} />}
+            </div>
+            <p className={l.tagline ? "text-slate-300 italic" : "text-amber-400"}>{l.tagline || "None yet: make the listing kit again to get one."}</p>
+          </div>
+          <div>
+            <div className="flex items-center gap-2 mb-1">
+              <span className="text-slate-400 flex-1">Back cover blurb</span>
               <Copy text={l.backCover} />
             </div>
             <p className="text-slate-300 whitespace-pre-wrap">{l.backCover}</p>

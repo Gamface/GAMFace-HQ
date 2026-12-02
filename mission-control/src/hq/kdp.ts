@@ -84,6 +84,8 @@ export interface CoverInput {
   title: string;
   subtitle?: string;
   author: string;
+  /** The tagline at the top of the back cover; without one the title goes there */
+  tagline?: string;
   /** Back cover text */
   blurb: string;
   /** A data: URI for the front picture */
@@ -195,6 +197,7 @@ body { position: relative; background: ${p.bg}; color: ${p.fg}; font-family: Geo
 .back, .front, .spine { position: absolute; top: 0; height: ${spec.height}in; }
 .back { left: 0; width: ${w + BLEED}in; padding: ${BLEED + safe + 0.3}in ${safe}in ${BLEED + safe}in ${backLeft + safe}in; }
 .back h2 { font-size: 15pt; margin-bottom: 0.18in; color: ${p.accent}; font-weight: normal; letter-spacing: 0.04em; }
+.back h2.tagline { font-style: italic; font-size: 16pt; line-height: 1.3; letter-spacing: 0.01em; }
 .back p { font-size: 10.5pt; line-height: 1.5; margin-bottom: 0.12in; }
 .barcode { position: absolute; right: ${0.25}in; bottom: ${BLEED + 0.25}in; width: 2in; height: 1.2in; background: #fff; }
 .spine { left: ${spineLeft}in; width: ${spec.spine}in; background: ${p.accent}; display: flex; align-items: center; justify-content: center; }
@@ -212,7 +215,7 @@ body { position: relative; background: ${p.bg}; color: ${p.fg}; font-family: Geo
 .plain .rule { height: 2px; background: ${p.accent}; width: 40%; margin: 0 auto; }
 .plain .author { margin-top: 0.6in; color: ${p.accent}; }
 </style></head><body>
-<div class="back"><h2>${xmlEsc(c.title)}</h2>${c.blurb
+<div class="back"><h2${c.tagline?.trim() ? ' class="tagline"' : ""}>${xmlEsc(c.tagline?.trim() || c.title)}</h2>${c.blurb
     .split(/\n{2,}/)
     .filter(Boolean)
     .map((x) => `<p>${xmlEsc(x.trim())}</p>`)
@@ -227,7 +230,9 @@ ${front}
 export interface Listing {
   /** For the KDP description box: simple HTML (<p>, <b>, <i>, <ul>, <li>) */
   description: string;
-  /** The back-cover text, plain */
+  /** One short line for the top of the back cover (missing on listings made before it was required) */
+  tagline?: string;
+  /** The back-cover blurb, plain */
   backCover: string;
   /** Up to 7 keyword phrases */
   keywords: string[];
@@ -251,7 +256,8 @@ export function listingPrompt(book: { title: string; subtitle?: string; kind: st
         (book.audience ? `Audience: ${book.audience}\n` : "") +
         `Plan:\n${book.bible.slice(0, 3000)}\nChapters: ${book.chapters.map((c) => c.title).join("; ").slice(0, 1500)}\n\n` +
         `Write the listing as {"description": "150–300 words of simple HTML using only <p>, <b>, <i>, <ul>, <li>: a hook, what the reader gets, who it's for${book.kind === "novel" || book.kind === "play" ? " (no spoilers past the first act)" : ""}", ` +
-        `"backCover": "80–130 words of plain text for the back cover", "keywords": ["7 search phrases a buyer would type, 2–5 words each, not repeating the title or using other authors' names or 'free'/'bestseller'"], ` +
+        `"tagline": "one line of at most 15 words for the top of the back cover that teases the book rather than summarising it", ` +
+        `"backCover": "the back-cover blurb: 80–130 words of plain text, not a synopsis${book.kind === "novel" || book.kind === "play" || book.kind === "picture" ? "; like a trailer: the hook, the stakes and the question the reader will want answered" : "; the problem or question, then plainly what the reader will gain"}", "keywords": ["7 search phrases a buyer would type, 2–5 words each, not repeating the title or using other authors' names or 'free'/'bestseller'"], ` +
         `"categories": ["3 Amazon browse paths like Fiction › Mystery › Cozy"], "subtitle": "a searchable subtitle if the book has none, else empty"${book.kind === "picture" ? ', "ageRange": "e.g. 3–6"' : ""}}`,
     },
   ];
@@ -272,13 +278,19 @@ export function parseListing(json: Record<string, unknown>): Listing | { error: 
   const s = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
   const description = cleanDescription(s(json.description, 6000));
   if (description.replace(/<[^>]+>/g, "").length < 80) return { error: "The listing had no usable description" };
+  // Every back cover needs at least a tagline and a blurb
+  const tagline = s(json.tagline, 200).replace(/^["“”']+|["“”']+$/g, "").trim();
+  if (!tagline) return { error: "The listing had no back-cover tagline" };
+  const backCover = s(json.backCover, 1500);
+  if (backCover.split(/\s+/).filter(Boolean).length < 30) return { error: "The listing had no usable back-cover blurb" };
   const keywords = (Array.isArray(json.keywords) ? json.keywords : [])
     .map((k) => s(k, 50).replace(/["“”]/g, ""))
     .filter((k) => k && !/\b(free|bestsell(er|ing)|kindle unlimited|new release)\b/i.test(k))
     .slice(0, 7);
   return {
     description,
-    backCover: s(json.backCover, 1500),
+    tagline,
+    backCover,
     keywords,
     categories: (Array.isArray(json.categories) ? json.categories : []).map((c) => s(c, 150)).filter(Boolean).slice(0, 3),
     subtitle: s(json.subtitle, 200) || undefined,

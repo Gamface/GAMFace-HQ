@@ -2906,7 +2906,7 @@ app.post("/api/books/:id/kdp", requireToken, async (req, res) => {
     const firstPicture = b.kind === "picture" ? b.chapters.find((c) => c.image)?.image : undefined;
     const image = front ? `data:${front.mime};base64,${front.data.toString("base64")}` : firstPicture ? (bookImageUri(firstPicture) ?? undefined) : undefined;
     const coverPdf = await printPdf(
-      coverHtml(spec, { title: b.title || "Untitled", subtitle: b.subtitle, author: b.author, blurb: b.listing?.backCover || b.brief, image, palette: b.coverColors, finished: Boolean(front && b.coverHasText) }),
+      coverHtml(spec, { title: b.title || "Untitled", subtitle: b.subtitle, author: b.author, tagline: b.listing?.tagline, blurb: b.listing?.backCover || b.brief, image, palette: b.coverColors, finished: Boolean(front && b.coverHasText) }),
       BROWSER_CDP_URL,
       { footer: "none" },
     );
@@ -2915,7 +2915,8 @@ app.post("/api/books/:id/kdp", requireToken, async (req, res) => {
     if (!spec.spineText) notes.push(`No spine text: KDP only allows it from 80 pages.`);
     if (b.kind === "picture") notes.push("In KDP choose “Bleed” for the interior: the pictures run to the page edge.");
     notes.push(`In KDP choose ${paper === "color" ? "premium colour" : `${paper} paper`} and ${trim === "letter" ? "8.5 x 11" : trim.replace("x", " x ")} in: the cover was sized for that paper.`);
-    if (!b.listing) notes.push("The back cover uses your brief; make a listing kit first for proper back-cover copy.");
+    if (!b.listing) notes.push("The back cover has no tagline and uses your brief as its blurb; make a listing kit first for a proper tagline and blurb.");
+    else if (!b.listing.tagline) notes.push("The back cover has no tagline (this listing kit predates them); make the listing kit again to get one.");
     const coverPic = front?.data ?? (firstPicture ? files.read(firstPicture) : null);
     const picSize = coverPic ? imageSize(coverPic) : null;
     const dpi = picSize ? frontDpi(spec, picSize) : null;
