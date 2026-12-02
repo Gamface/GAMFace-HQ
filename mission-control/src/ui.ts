@@ -22,6 +22,8 @@ import { runToolAgent } from "./hq/tool-agent";
 import { BookVault } from "./hq/book-vault";
 import { modelTools } from "./hq/model-bench";
 import { webTools } from "./hq/web-research";
+import { Notebook, findSpan, whereIs, type Evidence } from "./hq/notebook";
+import { notebookTools, researchPack, type ResearchPack } from "./hq/notebook-tools";
 import { Done, HealthWatch, codexChores, nextAt, playIdeas, taskNotes, wantsScreenplay } from "./hq/automations";
 import { LiveSessions, isNoise, liveTurn, type LiveDeps, type LiveEvent } from "./hq/live";
 import { studioTools, writeLyrics } from "./hq/studio-tools";
@@ -199,6 +201,12 @@ const TOOLS_URL = process.env.TOOLS_URL || "";
 // The music studio's own tools for Jarvis (find and add tracks, lyrics, vocals, songs) run here
 // Coding jobs on your ChatGPT subscription: the Codex worker (codex/, docker-compose.yml)
 const CODEX_URL = (process.env.CODEX_URL || "").replace(/\/+$/, "");
+// OpenNotebookLM (github.com/Gamface/opennotebook, hq/setup.sh writes these): evidence with every answer
+const notebook = process.env.ONLM_URL && process.env.ONLM_API_KEY ? new Notebook(process.env.ONLM_URL.replace(/\/+$/, ""), process.env.ONLM_API_KEY) : null;
+// How the browser reaches this harness, for links that open a cited passage
+const HQ_PUBLIC_URL = (process.env.HQ_PUBLIC_URL || "http://127.0.0.1:3010").replace(/\/+$/, "");
+const passageLink = (e: Omit<Evidence, "link">) =>
+  `${HQ_PUBLIC_URL}/notebook/passage?doc=${encodeURIComponent(e.docId)}${e.start !== undefined && e.end !== undefined ? `&s=${e.start}&e=${e.end}` : ""}&q=${encodeURIComponent(e.excerpt.replace(/\s+/g, " ").slice(0, 160))}`;
 // Fast web research (firecrawl/web-agent), when FIRECRAWL_API_KEY is set: see hq/web-research.ts
 const WEBAGENT_URL = process.env.FIRECRAWL_API_KEY ? (process.env.WEBAGENT_URL || "").replace(/\/+$/, "") : "";
 // Jarvis's book tools (cover colours, the ebook cover) run here too
@@ -216,6 +224,8 @@ const tools = new ToolsClient(TOOLS_URL.replace(/\/+$/, ""), [
         }),
       ]
     : []),
+  // OpenNotebookLM: "watch this for me" and "ask your vault", with citations that open the passage
+  ...(notebook ? [notebookTools({ nb: notebook, link: passageLink, capabilities: () => hqCapabilities(), vaultProject: process.env.ONLM_VAULT_PROJECT || undefined })] : []),
   // Jarvis compares local models himself (models.compare): speed, fit, JSON, writing
   modelTools(OLLAMA_BASE_URL.replace(/\/+$/, ""), () => models.resolve("planner").ref),
 ]);
@@ -2700,6 +2710,123 @@ app.get("/api/books", (req, res) => {
 });
 
 // Writes every book and play into the vault now (they're also written after each change)
+// --- OpenNotebookLM: evidence, research packs, passages -----------------------------------
+
+/** What HQ can do, as a source for "does HQ already support this?" (watch_video). */
+async function hqCapabilities(): Promise<string> {
+  const servers = await tools.list().catch(() => []);
+  const toolLines = servers.flatMap((sv) => (sv.ok ? sv.tools.map((t) => `- ${sv.name}.${t.name}: ${t.description}`) : []));
+  return [
+    "HQ (Mission Control) capabilities, on GAMFace16 (Windows 11, AMD RX 9060 XT 16 GB, 32 GB RAM, WSL, Docker, Ollama on port 11435, ComfyUI).",
+    "Agents: Jarvis (planner/lead), coder, browser (a real browser with the user's logins; actions need approval), file (the user's vault notes), tools, vision. A board of cards, routines on a schedule, approvals, a brain (Postgres memories plus the vault's HQ/ notes as canon).",
+    "Studio: songs and add-vocals with ACE-Step 1.5 in ComfyUI on the GPU; stem splitting; practice, karaoke, sheet music, DAW stem exports; pictures with Z-Image Turbo, upscaling, repainting, text on pictures, SVG designs; audiobooks with Kokoro.",
+    "Videos: Remotion explainers with Kokoro voiceovers and Whisper captions; music videos, beat-cut edits, themed videos, Shorts, narrated videos; clips imported from Downloads (InstaDoodle, ToonBee).",
+    "Books: novels, ebooks, picture books, puzzle books, plays and screenplays; KDP files, listing kits, covers. Live talk: a local voice call with Jarvis (Whisper and Kokoro), interruptible.",
+    "Automations: ComfyUI on demand and auto-retry, health watch, watch folders, book autopilot, vault inbox (#hq/task notes become cards), Codex nightly. Coding jobs with the Codex CLI on a ChatGPT subscription. Local models compared with models.compare. Optional Bonsai 27B on the S8.",
+    "Web research: web.research (firecrawl/web-agent on a local model, Codex web search as the fallback).",
+    "",
+    "Installed tools:",
+    ...toolLines,
+  ].join("\n");
+}
+
+/** A chapter's research pack from the book's notebook (its HQ sources are sent there first). */
+async function makePack(b: Book, n: number): Promise<ResearchPack> {
+  if (!notebook) throw new Error("OpenNotebookLM isn't connected (ONLM_URL and ONLM_API_KEY: run hq/setup.sh in the opennotebook repo)");
+  const ch = b.chapters[n];
+  if (!ch) throw new Error(`There's no chapter ${n + 1} (the book has ${b.chapters.length})`);
+  if (!b.notebook) b.notebook = { project: await notebook.project(`Book: ${b.title || "Untitled"} (${b.id})`, `Sources for “${b.title || "Untitled"}”, from Mission Control. Add more sources here.`), synced: [] };
+  const fresh: string[] = [];
+  for (const src of b.sources ?? []) {
+    if (b.notebook.synced.includes(src.id)) continue;
+    fresh.push(await notebook.addText(b.notebook.project, src.name, src.text));
+    b.notebook.synced.push(src.id);
+    books.save(b);
+  }
+  for (const id of fresh) await notebook.waitReady(id, 5 * 60_000);
+  const docs = await notebook.documents(b.notebook.project);
+  if (!docs.some((d) => d.status === "ready"))
+    throw new Error(`The book's notebook has no sources yet: add them to the book in HQ, or in OpenNotebookLM (${process.env.ONLM_WEB_URL || "the notebook web app"}, project “Book: ${b.title}”)`);
+  const pack = await researchPack(notebook, b.notebook.project, { book: b.title || "Untitled", title: ch.title, beats: ch.beats, note: ch.note }, passageLink);
+  if (ch.pack) ch.packs = [ch.pack, ...(ch.packs ?? [])].slice(0, 10);
+  ch.pack = pack;
+  books.save(b);
+  hive.log("writer", "book", `research pack for “${b.title}” chapter ${n + 1}: ${pack.claims.length} claims${pack.fallback ? " (fallback: excerpts only)" : ""}`);
+  return pack;
+}
+
+app.post("/api/books/:id/chapters/:n/pack", requireToken, async (req, res) => {
+  const b = bookOr404(req, res);
+  if (!b) return;
+  try {
+    await makePack(b, Number(req.params.n));
+    res.json(bookView(b));
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+// Your review of one claim: its status (approved, needs-work, rejected) and kind
+app.patch("/api/books/:id/chapters/:n/pack/claims/:i", requireToken, (req, res) => {
+  const b = bookOr404(req, res);
+  if (!b) return;
+  const claim = b.chapters[Number(req.params.n)]?.pack?.claims[Number(req.params.i)];
+  if (!claim) return res.status(404).json({ error: "No such claim" });
+  const body = (req.body ?? {}) as { status?: unknown; role?: unknown };
+  if (typeof body.status === "string") {
+    if (!["unreviewed", "approved", "needs-work", "rejected"].includes(body.status)) return res.status(400).json({ error: "status is unreviewed, approved, needs-work or rejected" });
+    claim.status = body.status as typeof claim.status;
+  }
+  if (typeof body.role === "string") {
+    if (!["source", "scripture", "commentary", "application"].includes(body.role)) return res.status(400).json({ error: "role is source, scripture, commentary or application" });
+    claim.role = body.role as typeof claim.role;
+  }
+  books.save(b);
+  res.json(bookView(b));
+});
+
+const esc = (t: string) => t.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+// A cited passage, opened from HQ: the source's text with the passage highlighted
+app.get("/notebook/passage", async (req, res) => {
+  if (!notebook) return res.status(404).send("OpenNotebookLM isn't connected");
+  const doc = String(req.query.doc ?? "");
+  if (!/^[A-Za-z0-9-]{8,64}$/.test(doc)) return res.status(400).send("Bad document id");
+  try {
+    const [d, content] = await Promise.all([notebook.doc(doc), notebook.content(doc)]);
+    const num = (v: unknown) => (typeof v === "string" && /^\d+$/.test(v) ? Number(v) : undefined);
+    const span = findSpan(content, num(req.query.s), num(req.query.e), String(req.query.q ?? ""));
+    const [a, z] = span ?? [0, 0];
+    const from = Math.max(0, a - 2500);
+    const to = Math.min(content.length, (span ? z : 0) + 2500);
+    const body = span
+      ? `${from > 0 ? "…" : ""}${esc(content.slice(from, a))}<mark id="hit">${esc(content.slice(a, z))}</mark>${esc(content.slice(z, to))}${to < content.length ? "…" : ""}`
+      : `<p class="note">The exact passage wasn't found in the current text (the source may have changed since it was cited). The start of the source:</p>${esc(content.slice(0, 5000))}`;
+    res.type("html").send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(d.title)}</title>
+<style>body{font:16px/1.6 system-ui,sans-serif;max-width:760px;margin:24px auto;padding:0 16px;background:#0f172a;color:#cbd5e1}h1{font-size:18px;color:#f1f5f9}a{color:#67e8f9}.meta{font-size:13px;color:#94a3b8}.text{white-space:pre-wrap;background:#020617;border:1px solid #1e293b;border-radius:8px;padding:16px}mark{background:#facc15;color:#0f172a;padding:1px 2px;border-radius:2px}.note{color:#fbbf24}</style></head>
+<body><h1>${esc(d.title)}</h1><p class="meta">${esc(d.source_type)}${d.source_url ? ` · <a href="${esc(d.source_url)}" target="_blank" rel="noopener">original</a>` : ""}${process.env.ONLM_WEB_URL ? ` · <a href="${esc(process.env.ONLM_WEB_URL)}" target="_blank" rel="noopener">open the notebook</a>` : ""}${d.updated_at ? ` · updated ${esc(d.updated_at.slice(0, 10))}` : ""}</p>
+<div class="text">${body}</div><script>document.getElementById("hit")?.scrollIntoView({block:"center"})</script></body></html>`);
+  } catch (e) {
+    res.status(502).send(esc(e instanceof Error ? e.message : String(e)));
+  }
+});
+
+// Is the notebook there, and does its model really answer (not the excerpts-only fallback)?
+const notebookModel = { at: 0, ok: true, model: null as string | null | undefined };
+async function notebookHealthy(): Promise<boolean> {
+  if (!notebook || !(await notebook.ready())) return false;
+  if (Date.now() - notebookModel.at > 60 * 60_000) {
+    const r = await notebook.modelAnswers().catch(() => ({ ok: false, model: null }));
+    Object.assign(notebookModel, { at: Date.now(), ok: r.ok, model: r.model });
+  }
+  return notebookModel.ok;
+}
+app.get("/api/notebook/status", async (_req, res) => {
+  if (!notebook) return res.json({ configured: false });
+  const ready = await notebook.ready();
+  res.json({ configured: true, ready, model: notebookModel.model ?? null, fallback: notebookModel.at ? !notebookModel.ok : null, checkedAt: notebookModel.at || null, webUrl: process.env.ONLM_WEB_URL || null });
+});
+
 app.post("/api/books/vault", requireToken, (_req, res) => {
   if (!bookVault.enabled()) return res.status(400).json({ error: "The vault isn't there (VAULT_DIR in .env, and is the NAS mounted?), or VAULT_BOOKS isn't on in .env (books and plays belong to Jarvis Studio on the S8 by default)" });
   res.json(bookVault.writeAll(books.list()));
@@ -3196,6 +3323,28 @@ function booksTools(): LocalToolServer {
           };
         },
       },
+      ...(notebook
+        ? [
+            {
+              name: "research_pack",
+              description:
+                "Builds a chapter's research pack from the book's OpenNotebookLM sources: each claim with its supporting passage, where it is, and whether it's scripture, commentary, a source or the author's own application. The next draft of the chapter is written from it",
+              inputSchema: {
+                type: "object",
+                properties: { book: { type: "string", description: "title or id" }, chapter: { type: "number", description: "chapter number, from 1" } },
+                required: ["book", "chapter"],
+              },
+              readOnly: false,
+              annotations: { destructiveHint: false },
+              run: async (a: Record<string, unknown>) => {
+                const b = pick(a.book);
+                const pack = await makePack(b, Math.round(Number(a.chapter)) - 1);
+                const rows = pack.claims.map((c, i) => `${i + 1}. [${c.role}${c.supported === false ? ", not supported by its source" : ""}] ${c.text}${c.evidence[0] ? ` (${whereIs(c.evidence[0])})` : ""}`).join("\n");
+                return { text: `${pack.fallback ? "⚠️ The notebook's model didn't answer: these are excerpts only.\n\n" : ""}Research pack for chapter ${Number(a.chapter)} of "${b.title}": ${pack.claims.length} claims. Review them on the Books page (each opens its passage).\n\n${rows}` };
+              },
+            },
+          ]
+        : []),
     ],
   };
 }
@@ -4755,8 +4904,10 @@ const healthWatch = new HealthWatch({
   ollama: async () => (await fetch(`${OLLAMA_BASE_URL}/api/ps`, { signal: AbortSignal.timeout(4000) })).ok,
   ...(STUDIO_URL ? { comfyui: async () => Boolean(((await studioFetch("/health")) as { comfy?: boolean }).comfy) } : {}),
   ...(voice ? { voice: async () => Boolean((await voice.health())?.ready) } : {}),
+  // Down, or answering with excerpts only (model_used: fallback): its model connection is broken
+  ...(notebook ? { notebook: notebookHealthy } : {}),
 });
-const SERVICE_NAMES: Record<string, string> = { ollama: "Ollama (Jarvis's models)", comfyui: "ComfyUI (songs, vocals, pictures)", voice: "The voice service (Live talk, voiceovers)" };
+const SERVICE_NAMES: Record<string, string> = { notebook: "OpenNotebookLM (down, or its model isn't answering: excerpts only)", ollama: "Ollama (Jarvis's models)", comfyui: "ComfyUI (songs, vocals, pictures)", voice: "The voice service (Live talk, voiceovers)" };
 
 async function healthTick() {
   for (const c of await healthWatch.run()) {

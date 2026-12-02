@@ -424,6 +424,39 @@ projects so you can review or undo what Codex changed. If jobs fail with sandbox
 `CODEX_SANDBOX=danger-full-access` in `.env`: the container itself, with only `~/code` in it, is
 then the boundary. Tests: `docker compose run --rm codex node --test test.mjs`.
 
+## Evidence with every answer (OpenNotebookLM)
+
+[OpenNotebookLM](https://github.com/Gamface/opennotebook) (our copy of tom1030507's MIT project)
+runs next to HQ on GAMFace16 and answers from your sources with citations. HQ keeps that
+evidence instead of flattening it into an answer: each claim keeps the excerpt that supports
+it, where it is (page, section, offsets, video timestamp) and whether OpenNotebookLM's own
+check found it supported. **Every citation opens the passage from HQ**: a page that fetches the
+source and highlights the cited span (`/notebook/passage`), or YouTube at the cited moment.
+
+Install it with `bash hq/setup.sh` in the opennotebook repo (see its `hq/README.md`): it
+writes `ONLM_URL`, `ONLM_WEB_URL`, `ONLM_API_KEY` and `ONLM_VAULT_PROJECT` into HQ's `.env`,
+then restart the harness.
+
+- **Book research packs.** On a chapter (Books page), **Make the research pack**: a table of the
+  chapter's claims, each with its supporting passage, its kind (source, **scripture**,
+  **commentary**, or **your own application** when nothing is cited) and your review status
+  (approved, needs work, leave out). The book's HQ sources are sent to its notebook project
+  ("Book: <title>") first; add more there. The next draft is written from the pack, keeping
+  sources and application apart, and each draft records the pack it used (the last 10 packs are
+  kept). Jarvis: `books.research_pack`.
+- **Watch this for me** (`notebook.watch_video`): a YouTube link is imported into the "HQ ideas"
+  project and answered as three separate questions (what the creator claims; what HQ already
+  supports, cited against a "HQ capabilities" source built from Jarvis's tools; one small test to
+  run on GAMFace16), linking to the cited moments. If the import fails, Jarvis says why and takes
+  a pasted transcript.
+- **Ask your vault** (`notebook.ask_vault`): answers from the watched vault folder (one folder to
+  start, read-only), listing each cited note with its status and date, and flagging a draft
+  newer than the latest approved note ("the decision may be about to change").
+- **The fallback never passes for an answer.** When OpenNotebookLM's model connection fails it
+  returns excerpts only, marked `model_used: "fallback"`. HQ marks every such answer and pack
+  with a warning, and the health watch asks it a real question every hour: a notice says when
+  its model isn't answering. `GET /api/notebook/status` shows it.
+
 ## Fast web research (web.research)
 
 Jarvis's `web.research` tool researches a question on the live web and answers with sources: a

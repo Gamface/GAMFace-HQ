@@ -191,6 +191,8 @@ export async function routeTask(chat: JsonChat, model: string, prompt: string): 
             : "") +
           (installedTools.has("studio.add_clips") ? "Finding the user's own video clips on their PC (InstaDoodle, ToonBee or other exports in Downloads) or making a video from them (beat-cut, themed, narrated, captions, shorts) goes to tools. " : "") +
           (installedTools.has("codex.run") ? "Coding work in one of the user's projects (build, fix, refactor or test code in a project folder) goes to tools, where Codex does it. " : "") +
+          (installedTools.has("notebook.watch_video") ? "A YouTube link to check against HQ (\"watch this for me\", \"would this help HQ\"), or a question about what the user decided or wrote in their notes, goes to tools (notebook.watch_video, notebook.ask_vault). " : "") +
+          (installedTools.has("books.research_pack") ? "A research pack for a book chapter (claims with their sources) goes to tools. " : "") +
           (installedTools.has("web.research") ? "Researching something on the web (comparing products or prices, competitors, Amazon/KDP niches, gathering facts with sources) goes to tools, unless it needs the user's logins or doing something on a site (that's browser). " : "") +
           (installedTools.has("models.compare") ? "Comparing, testing or benchmarking local models (which is faster, which fits the graphics card, which is better for Jarvis) goes to tools. " : "") +
           (installedTools.has("books.set_cover") ? "Setting a book's cover colours or making its ebook (Kindle) cover goes to tools. " : "") +

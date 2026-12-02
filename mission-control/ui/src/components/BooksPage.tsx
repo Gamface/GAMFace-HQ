@@ -548,8 +548,122 @@ function OutlineEditor({ book, onSaved }: { book: Book; onSaved: (b: Book) => vo
 
 // --- One chapter, page or puzzle (writing and done) --------------------------------
 
+// Whether OpenNotebookLM is connected (asked once per page load)
+let notebookStatus: Promise<{ configured: boolean }> | null = null;
+function useNotebook(): boolean {
+  const [ok, setOk] = useState(false);
+  useEffect(() => {
+    notebookStatus ??= getJson<{ configured: boolean }>("/api/notebook/status").catch(() => ({ configured: false }));
+    void notebookStatus.then((s) => setOk(Boolean(s.configured)));
+  }, []);
+  return ok;
+}
+
+const ROLE_LABEL = { source: "Source", scripture: "Scripture", commentary: "Commentary", application: "Your application" } as const;
+const ROLE_TONE = { source: "text-cyan-300", scripture: "text-amber-300", commentary: "text-violet-300", application: "text-emerald-300" } as const;
+const clockOf = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+/** A chapter's research pack: each claim with the passage that supports it, and your review. */
+function ResearchPackPanel({ book, ch, i, busy, onChange }: { book: Book; ch: Chapter; i: number; busy: boolean; onChange: (b: Book) => void }) {
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const pack = ch.pack;
+  const make = async () => {
+    setWorking(true);
+    setError(null);
+    try {
+      onChange(await send<Book>("POST", `/api/books/${book.id}/chapters/${i}/pack`));
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setWorking(false);
+    }
+  };
+  const review = async (n: number, change: { status?: string; role?: string }) => {
+    try {
+      onChange(await send<Book>("PATCH", `/api/books/${book.id}/chapters/${i}/pack/claims/${n}`, change));
+    } catch (e) {
+      setError(errText(e));
+    }
+  };
+  const usedOlder = ch.writtenWith && pack && ch.writtenWith !== pack.id ? ch.packs?.find((p) => p.id === ch.writtenWith) : undefined;
+  return (
+    <div className="rounded border border-slate-800 p-2 space-y-2">
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span className="text-slate-300 font-medium">🔎 Research pack</span>
+        {pack && <span className="text-slate-500">{new Date(pack.at).toLocaleString()} · {pack.claims.length} claims{pack.modelUsed && !pack.fallback ? ` · ${pack.modelUsed}` : ""}</span>}
+        {ch.writtenWith && pack && ch.writtenWith === pack.id && <span className="text-emerald-400">this draft was written from it</span>}
+        {usedOlder && <span className="text-amber-300">this draft used an earlier pack ({new Date(usedOlder.at).toLocaleDateString()})</span>}
+        <button disabled={busy || working} onClick={() => void make()} className="ml-auto text-cyan-400 hover:text-cyan-300 disabled:opacity-50">
+          {working ? "Researching… (a minute or two)" : pack ? "Make a new pack" : "Make the research pack"}
+        </button>
+      </div>
+      {error && <p className="text-[11px] text-rose-300">{error}</p>}
+      {pack?.fallback && <p className="text-[11px] text-amber-300">⚠️ The notebook's model didn't answer, so these are source excerpts only (model_used: fallback). Check Ollama for OpenNotebookLM, then make a new pack.</p>}
+      {pack && (
+        <div className="overflow-x-auto">
+          <table className="w-full text-[11px] border-collapse">
+            <thead>
+              <tr className="text-slate-500 text-left">
+                <th className="py-1 pr-2 font-normal">Claim</th>
+                <th className="py-1 pr-2 font-normal">Supporting passage</th>
+                <th className="py-1 pr-2 font-normal">Kind</th>
+                <th className="py-1 font-normal">Your review</th>
+              </tr>
+            </thead>
+            <tbody>
+              {pack.claims.map((c, n) => (
+                <tr key={n} className={`border-t border-slate-800 align-top ${c.status === "rejected" ? "opacity-50" : ""}`}>
+                  <td className="py-1.5 pr-2 text-slate-200 min-w-[12rem]">
+                    {c.text}
+                    {c.supported === false && <span className="block text-rose-300">not supported by its cited passage</span>}
+                  </td>
+                  <td className="py-1.5 pr-2 text-slate-400 min-w-[14rem]">
+                    {c.evidence.length === 0 && <span className="text-slate-600">— no source: the author's own</span>}
+                    {c.evidence.map((e) => (
+                      <a key={e.label} href={e.link} target="_blank" rel="noopener" className="block hover:text-cyan-300" title="Open the passage">
+                        “{e.excerpt.slice(0, 160)}
+                        {e.excerpt.length > 160 ? "…" : ""}”
+                        <span className="block text-cyan-400">
+                          {e.title}
+                          {e.page !== undefined ? `, p. ${e.page}` : ""}
+                          {e.timestamp !== undefined ? ` at ${clockOf(e.timestamp)}` : ""}
+                          {e.section ? `, § ${e.section}` : ""} ↗
+                        </span>
+                      </a>
+                    ))}
+                  </td>
+                  <td className="py-1.5 pr-2">
+                    <select value={c.role} onChange={(ev) => void review(n, { role: ev.target.value })} className={`bg-slate-950 border border-slate-700 rounded px-1 py-0.5 ${ROLE_TONE[c.role]}`}>
+                      {(["source", "scripture", "commentary", "application"] as const).map((r) => (
+                        <option key={r} value={r}>
+                          {ROLE_LABEL[r]}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="py-1.5">
+                    <select value={c.status} onChange={(ev) => void review(n, { status: ev.target.value })} className="bg-slate-950 border border-slate-700 rounded px-1 py-0.5 text-slate-300">
+                      <option value="unreviewed">Not reviewed</option>
+                      <option value="approved">Approved</option>
+                      <option value="needs-work">Needs work</option>
+                      <option value="rejected">Leave out</option>
+                    </select>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="text-[11px] text-slate-500 pt-1">The next draft of this chapter is written from this pack (claims you leave out aren't used), keeping sources and your own application apart. Each draft keeps the pack it used.</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ChapterRow({ book, ch, i, busy, onChange }: { book: Book; ch: Chapter; i: number; busy: boolean; onChange: (b: Book) => void }) {
   const [open, setOpen] = useState(false);
+  const notebook = useNotebook();
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(ch.text ?? "");
   const [note, setNote] = useState("");
@@ -591,6 +705,7 @@ function ChapterRow({ book, ch, i, busy, onChange }: { book: Book; ch: Chapter; 
             <span className="text-slate-500">{picture ? "Picture" : book.kind === "novel" || book.kind === "play" ? "Beats" : book.kind === "puzzle" ? "Scene" : "Covers"}:</span> {ch.beats || "—"}
           </p>
           {ch.note && <p className="text-xs text-amber-300">Your note: {ch.note}</p>}
+          {notebook && (book.kind === "novel" || book.kind === "ebook" || book.kind === "play") && <ResearchPackPanel book={book} ch={ch} i={i} busy={busy} onChange={onChange} />}
           {editing ? (
             <textarea value={text} onChange={(e) => setText(e.target.value)} rows={picture ? 3 : 18} className={`${input} font-serif leading-relaxed`} />
           ) : ch.text ? (

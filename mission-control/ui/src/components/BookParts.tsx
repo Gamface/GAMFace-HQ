@@ -33,6 +33,37 @@ export interface Chapter {
   audio?: string;
   sources?: number[];
   puzzleView?: PuzzleView;
+  /** The research pack the next draft uses (OpenNotebookLM), and earlier packs */
+  pack?: ResearchPack;
+  packs?: ResearchPack[];
+  /** The pack the current text was drafted from */
+  writtenWith?: string;
+}
+
+export interface PackEvidence {
+  label: number;
+  title: string;
+  excerpt: string;
+  page?: number;
+  timestamp?: number;
+  section?: string;
+  link: string;
+}
+
+export interface PackClaim {
+  text: string;
+  evidence: PackEvidence[];
+  supported: boolean | null;
+  role: "source" | "scripture" | "commentary" | "application";
+  status: "unreviewed" | "approved" | "needs-work" | "rejected";
+}
+
+export interface ResearchPack {
+  id: string;
+  at: number;
+  modelUsed: string | null;
+  fallback: boolean;
+  claims: PackClaim[];
 }
 
 export interface SourceInfo {

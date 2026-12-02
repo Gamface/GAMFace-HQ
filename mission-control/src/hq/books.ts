@@ -29,6 +29,7 @@ import { WS_WORDS } from "./activity";
 import type { Category, Difficulty, Puzzle, PuzzleType } from "./puzzles";
 import { MAX_SOURCES_CHARS, chunkSources, rankChunks } from "./sources";
 import type { Chunk, Source } from "./sources";
+import { packForWriter, type ResearchPack } from "./notebook-tools";
 
 export type BookKind = "novel" | "ebook" | "picture" | "puzzle" | "play";
 /** Plays: a stage play (acts and scenes, dialogue and stage directions) or a screenplay */
@@ -56,6 +57,12 @@ export interface Chapter {
   audio?: string;
   /** Puzzle books: the puzzle, made and checked in code */
   puzzle?: Puzzle;
+  /** The research pack the next draft uses: claims with their supporting passages (OpenNotebookLM) */
+  pack?: ResearchPack;
+  /** Earlier packs, newest first; each draft's pack stays here */
+  packs?: ResearchPack[];
+  /** The pack the current text was drafted from */
+  writtenWith?: string;
 }
 
 export interface ArtSettings {
@@ -118,6 +125,8 @@ export interface Book {
   autopilot?: boolean;
   /** Autopilot finished: listing kit and ebook cover made, and you were told */
   autopilotDone?: boolean;
+  /** The book's OpenNotebookLM project, and which of its sources were sent there */
+  notebook?: { project: string; synced: string[] };
 }
 
 export type BookStep =
@@ -721,7 +730,8 @@ export function chapterPrompt(book: Book, n: number, budget: number): ChatMessag
       },
     ];
   }
-  const src = chapterSources(book, n, Math.floor(budget * 0.4));
+  const pack = ch.pack ? packForWriter(ch.pack, Math.floor(budget * 0.3)) : "";
+  const src = chapterSources(book, n, Math.floor(budget * (pack ? 0.15 : 0.4)));
   const prev = n > 0 ? book.chapters[n - 1].text ?? "" : "";
   const build = (level: number): string => {
     const near = level >= 1 ? 2 : Infinity;
@@ -745,6 +755,7 @@ export function chapterPrompt(book: Book, n: number, budget: number): ChatMessag
       sofar.length ? `${book.kind === "novel" || book.kind === "play" ? "STORY SO FAR" : "COVERED SO FAR"}:\n${sofar.join("\n")}` : "",
       tail ? `END OF CHAPTER ${n}:\n${tail}` : "",
       src,
+      pack,
       `NOW WRITE ${book.kind === "play" ? "SCENE" : "CHAPTER"} ${n + 1}: ${ch.title}\n${book.kind === "novel" || book.kind === "play" ? "Beats" : "Covers"}: ${ch.beats}` +
         (ch.note ? `\nAuthor's note for this version: ${ch.note}` : "") +
         `\nLength: about ${book.chapterWords} words. ${n === book.chapters.length - 1 ? (book.kind === "play" ? "This is the final scene: bring the play to its end." : "This is the final chapter: bring the book to its end.") : ""}`,
@@ -949,7 +960,7 @@ export async function runStep(book: Book, step: BookStep, model: BookModel, sign
       const text = cleanChapter(out.text, ch.title);
       const min = book.kind === "picture" ? 1 : book.kind === "puzzle" ? (book.puzzle?.type === "wordsearch" ? 8 : 20) : 50;
       if (countWords(text) < min) throw new Error(`${book.kind === "picture" ? "Page" : book.kind === "puzzle" ? "The story for puzzle" : "Chapter"} ${step.n + 1} came back empty`);
-      Object.assign(ch, { text, words: countWords(text), parts: 1, summary: undefined, model: out.ref });
+      Object.assign(ch, { text, words: countWords(text), parts: 1, summary: undefined, model: out.ref, writtenWith: ch.pack?.id });
       return;
     }
     case "continue": {
