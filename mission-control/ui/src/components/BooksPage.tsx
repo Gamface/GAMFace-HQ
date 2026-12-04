@@ -34,6 +34,7 @@ interface ListReply {
   pictures: boolean;
   voice: boolean;
   trims: string[];
+  vault?: boolean;
 }
 
 function stageText(b: { stage: Stage; paused?: boolean; running?: unknown; error?: string }): { text: string; tone: string } {
@@ -47,7 +48,7 @@ function stageText(b: { stage: Stage; paused?: boolean; running?: unknown; error
   }[b.stage];
 }
 
-const unitOf = (k: Kind) => (k === "picture" ? "page" : k === "puzzle" ? "puzzle" : "chapter");
+const unitOf = (k: Kind) => (k === "picture" ? "page" : k === "puzzle" ? "puzzle" : k === "play" ? "scene" : "chapter");
 
 function Progress({ value, max }: { value: number; max: number }) {
   const pct = max ? Math.min(100, Math.round((value / max) * 100)) : 0;
@@ -206,6 +207,7 @@ const KIND_DEFAULTS: Record<Kind, { count: number; words: number }> = {
   ebook: { count: 10, words: 1500 },
   picture: { count: 14, words: 40 },
   puzzle: { count: 20, words: 250 },
+  play: { count: 12, words: 1500 },
 };
 
 const PLACEHOLDER: Record<Kind, string> = {
@@ -213,6 +215,7 @@ const PLACEHOLDER: Record<Kind, string> = {
   ebook: "A practical guide for complete beginners to bake their first sourdough loaf at home, from starter to slicing, with a weekly schedule…",
   picture: "A shy hedgehog called Pip is scared of the dark, until the fireflies in the garden show him the night is full of friends. For ages 3–6, about bravery.",
   puzzle: "Cosy murder mysteries in a 1920s seaside hotel, solved by a retired cook with a sharp eye for detail.",
+  play: "Two estranged sisters spend one night clearing out their late father's barbershop and find the letters he never sent. A one-set drama with humour.",
 };
 
 function NewBook({ onMade, onCancel, pictures, initial }: { onMade: (id: string) => void; onCancel: () => void; pictures: boolean; initial?: Concept | null }) {
@@ -231,10 +234,12 @@ function NewBook({ onMade, onCancel, pictures, initial }: { onMade: (id: string)
     artStyle: "",
     puzzleType: "mystery",
     difficulty: "medium",
+    playFormat: "stage",
   });
   const [pending, setPending] = useState<PendingSource[]>([]);
   const [faithful, setFaithful] = useState(true);
   const [usePictures, setUsePictures] = useState(true);
+  const [autopilot, setAutopilot] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
@@ -247,7 +252,7 @@ function NewBook({ onMade, onCancel, pictures, initial }: { onMade: (id: string)
     setError(null);
     try {
       // With sources, the book waits (paused) until they're all in
-      const b = await send<Book>("POST", "/api/books", { ...f, kind, project: proj.target, start: pending.length === 0, faithful, pictures: usePictures });
+      const b = await send<Book>("POST", "/api/books", { ...f, kind, project: proj.target, start: pending.length === 0, faithful, pictures: usePictures, autopilot });
       const failed: string[] = [];
       for (const s of pending) {
         setBusy(`Adding ${pendingName(s)}…`);
@@ -265,16 +270,16 @@ function NewBook({ onMade, onCancel, pictures, initial }: { onMade: (id: string)
       setBusy(null);
     }
   };
-  const fiction = kind === "novel" || kind === "picture";
+  const fiction = kind === "novel" || kind === "picture" || kind === "play";
   const unit = unitOf(kind);
   return (
     <div className="max-w-2xl space-y-3">
       <h2 className="text-lg font-semibold text-slate-100">New book</h2>
       {initial && <p className="text-xs text-cyan-300">From your niche research: “{initial.title}”. Adjust anything, then start planning.</p>}
       <div className="flex flex-wrap gap-2">
-        {(["novel", "ebook", "picture", "puzzle"] as const).map((k) => (
+        {(["novel", "ebook", "picture", "puzzle", "play"] as const).map((k) => (
           <button key={k} onClick={() => pick(k)} className={`${btn} border ${kind === k ? "border-cyan-600 bg-cyan-950 text-cyan-300" : "border-slate-700 text-slate-400 hover:bg-slate-800"}`}>
-            {{ novel: "Novel / fiction", ebook: "Ebook / nonfiction", picture: "Children's picture book", puzzle: "Puzzle / mystery book" }[k]}
+            {{ novel: "Novel / fiction", ebook: "Ebook / nonfiction", picture: "Children's picture book", puzzle: "Puzzle / mystery book", play: "Play / screenplay" }[k]}
           </button>
         ))}
       </div>
@@ -283,6 +288,22 @@ function NewBook({ onMade, onCancel, pictures, initial }: { onMade: (id: string)
         <textarea value={f.brief} onChange={(e) => set("brief", e.target.value)} rows={4} maxLength={6000} className={`${input} mt-1`} placeholder={PLACEHOLDER[kind]} />
       </label>
 
+      {kind === "play" && (
+        <label className="block text-xs text-slate-400">
+          Kind of script
+          <select
+            value={f.playFormat}
+            onChange={(e) => {
+              const screen = e.target.value === "screen";
+              setF((x) => ({ ...x, playFormat: e.target.value, chapterCount: screen ? 30 : 12, chapterWords: screen ? 700 : 1500 }));
+            }}
+            className={`${input} mt-1`}
+          >
+            <option value="stage">Stage play (dialogue and stage directions, scene by scene)</option>
+            <option value="screen">Screenplay (INT./EXT. scene headings, action and dialogue)</option>
+          </select>
+        </label>
+      )}
       {kind === "puzzle" && (
         <div className="flex flex-wrap gap-3">
           <label className="text-xs text-slate-400">
@@ -360,13 +381,13 @@ function NewBook({ onMade, onCancel, pictures, initial }: { onMade: (id: string)
             onChange={(e) => set("style", e.target.value)}
             maxLength={1000}
             className={`${input} mt-1`}
-            placeholder={kind === "novel" ? "First person, present tense, wry and atmospheric, short chapters that end on hooks" : kind === "puzzle" ? "Witty, a little gothic, each story about one page" : "Friendly and encouraging, plain English, a checklist at the end of each chapter"}
+            placeholder={kind === "play" ? "Sharp, funny dialogue that turns serious; few stage directions; one set" : kind === "novel" ? "First person, present tense, wry and atmospheric, short chapters that end on hooks" : kind === "puzzle" ? "Witty, a little gothic, each story about one page" : "Friendly and encouraging, plain English, a checklist at the end of each chapter"}
           />
         </label>
       )}
       <div className="flex flex-wrap items-end gap-3">
         <label className="text-xs text-slate-400">
-          {unit === "page" ? "Pages" : unit === "puzzle" ? "Puzzles" : "Chapters"}
+          {unit === "page" ? "Pages" : unit === "puzzle" ? "Puzzles" : unit === "scene" ? "Scenes" : "Chapters"}
           <input type="number" min={1} max={60} value={f.chapterCount} onChange={(e) => set("chapterCount", Number(e.target.value))} className={`${input} mt-1 w-24`} />
         </label>
         <label className="text-xs text-slate-400">
@@ -412,8 +433,14 @@ function NewBook({ onMade, onCancel, pictures, initial }: { onMade: (id: string)
       <p className="text-xs text-slate-500">
         {kind === "puzzle"
           ? "Puzzles are built and checked in code, so each has exactly one answer. The Writer writes the stories and never sees the answers."
-          : "The Writer plans first and nothing is written until you've checked and approved the outline."}
+          : autopilot
+            ? "Autopilot: the Writer plans, approves its own outline, writes the whole book, then makes the listing kit and the ebook cover. You're told when it's ready for KDP."
+            : "The Writer plans first and nothing is written until you've checked and approved the outline."}
       </p>
+      <label className="flex items-start gap-2 text-xs text-slate-400">
+        <input type="checkbox" checked={autopilot} onChange={(e) => setAutopilot(e.target.checked)} className="mt-0.5" />
+        <span>Autopilot: don't wait for me to approve the outline; finish with the listing kit and ebook cover, ready for KDP.</span>
+      </label>
       {error && <p className="text-xs text-rose-300">{error}</p>}
       <div className="flex items-center gap-2">
         <button disabled={Boolean(busy) || f.brief.trim().length < 10} onClick={() => void create()} className={primary}>
@@ -521,8 +548,122 @@ function OutlineEditor({ book, onSaved }: { book: Book; onSaved: (b: Book) => vo
 
 // --- One chapter, page or puzzle (writing and done) --------------------------------
 
+// Whether OpenNotebookLM is connected (asked once per page load)
+let notebookStatus: Promise<{ configured: boolean }> | null = null;
+function useNotebook(): boolean {
+  const [ok, setOk] = useState(false);
+  useEffect(() => {
+    notebookStatus ??= getJson<{ configured: boolean }>("/api/notebook/status").catch(() => ({ configured: false }));
+    void notebookStatus.then((s) => setOk(Boolean(s.configured)));
+  }, []);
+  return ok;
+}
+
+const ROLE_LABEL = { source: "Source", scripture: "Scripture", commentary: "Commentary", application: "Your application" } as const;
+const ROLE_TONE = { source: "text-cyan-300", scripture: "text-amber-300", commentary: "text-violet-300", application: "text-emerald-300" } as const;
+const clockOf = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+/** A chapter's research pack: each claim with the passage that supports it, and your review. */
+function ResearchPackPanel({ book, ch, i, busy, onChange }: { book: Book; ch: Chapter; i: number; busy: boolean; onChange: (b: Book) => void }) {
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const pack = ch.pack;
+  const make = async () => {
+    setWorking(true);
+    setError(null);
+    try {
+      onChange(await send<Book>("POST", `/api/books/${book.id}/chapters/${i}/pack`));
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setWorking(false);
+    }
+  };
+  const review = async (n: number, change: { status?: string; role?: string }) => {
+    try {
+      onChange(await send<Book>("PATCH", `/api/books/${book.id}/chapters/${i}/pack/claims/${n}`, change));
+    } catch (e) {
+      setError(errText(e));
+    }
+  };
+  const usedOlder = ch.writtenWith && pack && ch.writtenWith !== pack.id ? ch.packs?.find((p) => p.id === ch.writtenWith) : undefined;
+  return (
+    <div className="rounded border border-slate-800 p-2 space-y-2">
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span className="text-slate-300 font-medium">🔎 Research pack</span>
+        {pack && <span className="text-slate-500">{new Date(pack.at).toLocaleString()} · {pack.claims.length} claims{pack.modelUsed && !pack.fallback ? ` · ${pack.modelUsed}` : ""}</span>}
+        {ch.writtenWith && pack && ch.writtenWith === pack.id && <span className="text-emerald-400">this draft was written from it</span>}
+        {usedOlder && <span className="text-amber-300">this draft used an earlier pack ({new Date(usedOlder.at).toLocaleDateString()})</span>}
+        <button disabled={busy || working} onClick={() => void make()} className="ml-auto text-cyan-400 hover:text-cyan-300 disabled:opacity-50">
+          {working ? "Researching… (a minute or two)" : pack ? "Make a new pack" : "Make the research pack"}
+        </button>
+      </div>
+      {error && <p className="text-[11px] text-rose-300">{error}</p>}
+      {pack?.fallback && <p className="text-[11px] text-amber-300">⚠️ The notebook's model didn't answer, so these are source excerpts only (model_used: fallback). Check Ollama for OpenNotebookLM, then make a new pack.</p>}
+      {pack && (
+        <div className="overflow-x-auto">
+          <table className="w-full text-[11px] border-collapse">
+            <thead>
+              <tr className="text-slate-500 text-left">
+                <th className="py-1 pr-2 font-normal">Claim</th>
+                <th className="py-1 pr-2 font-normal">Supporting passage</th>
+                <th className="py-1 pr-2 font-normal">Kind</th>
+                <th className="py-1 font-normal">Your review</th>
+              </tr>
+            </thead>
+            <tbody>
+              {pack.claims.map((c, n) => (
+                <tr key={n} className={`border-t border-slate-800 align-top ${c.status === "rejected" ? "opacity-50" : ""}`}>
+                  <td className="py-1.5 pr-2 text-slate-200 min-w-[12rem]">
+                    {c.text}
+                    {c.supported === false && <span className="block text-rose-300">not supported by its cited passage</span>}
+                  </td>
+                  <td className="py-1.5 pr-2 text-slate-400 min-w-[14rem]">
+                    {c.evidence.length === 0 && <span className="text-slate-600">— no source: the author's own</span>}
+                    {c.evidence.map((e) => (
+                      <a key={e.label} href={e.link} target="_blank" rel="noopener" className="block hover:text-cyan-300" title="Open the passage">
+                        “{e.excerpt.slice(0, 160)}
+                        {e.excerpt.length > 160 ? "…" : ""}”
+                        <span className="block text-cyan-400">
+                          {e.title}
+                          {e.page !== undefined ? `, p. ${e.page}` : ""}
+                          {e.timestamp !== undefined ? ` at ${clockOf(e.timestamp)}` : ""}
+                          {e.section ? `, § ${e.section}` : ""} ↗
+                        </span>
+                      </a>
+                    ))}
+                  </td>
+                  <td className="py-1.5 pr-2">
+                    <select value={c.role} onChange={(ev) => void review(n, { role: ev.target.value })} className={`bg-slate-950 border border-slate-700 rounded px-1 py-0.5 ${ROLE_TONE[c.role]}`}>
+                      {(["source", "scripture", "commentary", "application"] as const).map((r) => (
+                        <option key={r} value={r}>
+                          {ROLE_LABEL[r]}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="py-1.5">
+                    <select value={c.status} onChange={(ev) => void review(n, { status: ev.target.value })} className="bg-slate-950 border border-slate-700 rounded px-1 py-0.5 text-slate-300">
+                      <option value="unreviewed">Not reviewed</option>
+                      <option value="approved">Approved</option>
+                      <option value="needs-work">Needs work</option>
+                      <option value="rejected">Leave out</option>
+                    </select>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="text-[11px] text-slate-500 pt-1">The next draft of this chapter is written from this pack (claims you leave out aren't used), keeping sources and your own application apart. Each draft keeps the pack it used.</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ChapterRow({ book, ch, i, busy, onChange }: { book: Book; ch: Chapter; i: number; busy: boolean; onChange: (b: Book) => void }) {
   const [open, setOpen] = useState(false);
+  const notebook = useNotebook();
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(ch.text ?? "");
   const [note, setNote] = useState("");
@@ -561,9 +702,10 @@ function ChapterRow({ book, ch, i, busy, onChange }: { book: Book; ch: Chapter; 
         <div className="pl-9 pr-1 pb-3 space-y-2">
           {picture && ch.image && <img src={fileUrl(ch.image)} alt={ch.beats} className="max-h-80 rounded border border-slate-800" />}
           <p className="text-xs text-slate-400">
-            <span className="text-slate-500">{picture ? "Picture" : book.kind === "novel" ? "Beats" : book.kind === "puzzle" ? "Scene" : "Covers"}:</span> {ch.beats || "—"}
+            <span className="text-slate-500">{picture ? "Picture" : book.kind === "novel" || book.kind === "play" ? "Beats" : book.kind === "puzzle" ? "Scene" : "Covers"}:</span> {ch.beats || "—"}
           </p>
           {ch.note && <p className="text-xs text-amber-300">Your note: {ch.note}</p>}
+          {notebook && (book.kind === "novel" || book.kind === "ebook" || book.kind === "play") && <ResearchPackPanel book={book} ch={ch} i={i} busy={busy} onChange={onChange} />}
           {editing ? (
             <textarea value={text} onChange={(e) => setText(e.target.value)} rows={picture ? 3 : 18} className={`${input} font-serif leading-relaxed`} />
           ) : ch.text ? (
@@ -954,7 +1096,8 @@ function BookView({ id, meta, onGone, onChanged }: { id: string; meta: ListReply
           {book.subtitle && <p className="text-sm text-slate-400 italic">{book.subtitle}</p>}
           <p className="text-xs text-slate-500">
             {KIND_LABEL[book.kind]}
-            {book.puzzle ? ` (${{ logic: "logic grids", mystery: "whodunits", wordsearch: "word searches", sudoku: "sudoku" }[book.puzzle.type]}, ${book.puzzle.difficulty})` : ""} · by {book.author} ·{" "}
+            {book.puzzle ? ` (${{ logic: "logic grids", mystery: "whodunits", wordsearch: "word searches", sudoku: "sudoku" }[book.puzzle.type]}, ${book.puzzle.difficulty})` : ""}
+            {book.play ? ` (${book.play.format === "screen" ? "screenplay" : "stage play"})` : ""} · by {book.author} ·{" "}
             {book.kind === "picture"
               ? `${book.chapters.filter((c) => c.image).length} of ${book.chapterCount} pages illustrated`
               : book.puzzle?.type === "sudoku"
@@ -965,6 +1108,7 @@ function BookView({ id, meta, onGone, onChanged }: { id: string; meta: ListReply
             <span className={`text-[11px] px-2 py-0.5 rounded border ${st.tone}`}>{st.text}</span>
             {book.next && !book.running && !book.paused && <span className="text-[11px] text-slate-500">Next: {book.next} (runs when no card is waiting)</span>}
           </div>
+          {book.vaultPath && <p className="text-[11px] text-slate-500" title="Written as Markdown into your vault (the NAS) a few seconds after every change">📓 In your vault: {book.vaultPath}/</p>}
           <label className="inline-block text-[11px] text-cyan-400 hover:text-cyan-300 cursor-pointer pt-1">
             {book.cover ? "Change cover picture" : "Add a cover picture"}
             <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => void setCover(e.target.files?.[0])} />
@@ -975,6 +1119,10 @@ function BookView({ id, meta, onGone, onChanged }: { id: string; meta: ListReply
             </button>
           )}
           <CoverOptions book={book} act={act} />
+          <label className="flex items-center gap-2 text-[11px] text-slate-400 pt-1" title="Approves the outline by itself; a finished book gets its listing kit and ebook cover, and you're told it's ready for KDP">
+            <input type="checkbox" checked={Boolean(book.autopilot)} onChange={(e) => void act(() => send<Book>("PATCH", `/api/books/${book.id}`, { autopilot: e.target.checked }))} />
+            Autopilot (to KDP-ready by itself)
+          </label>
         </div>
       </div>
 
@@ -1067,7 +1215,7 @@ function BookView({ id, meta, onGone, onChanged }: { id: string; meta: ListReply
 
       <section className="space-y-2">
         <button onClick={() => (setBible(book.bible), setBibleOpen((o) => !o))} className="text-sm font-medium text-slate-200 hover:text-cyan-300" aria-expanded={bibleOpen}>
-          {bibleOpen ? "▾" : "▸"} {book.kind === "novel" ? "Story bible" : book.kind === "picture" ? "Story and characters" : "Book plan"} {book.bible ? "" : "(not written yet)"}
+          {bibleOpen ? "▾" : "▸"} {book.kind === "novel" || book.kind === "play" ? "Story bible" : book.kind === "picture" ? "Story and characters" : "Book plan"} {book.bible ? "" : "(not written yet)"}
         </button>
         {bibleOpen && (
           <div className="space-y-2">
@@ -1154,7 +1302,28 @@ export default function BooksPage() {
             </button>
           </div>
         </div>
-        {list && <p className="px-3 pb-2 text-[11px] text-slate-500">Writer: {list.writer} (change it on the Team page)</p>}
+        {list && (
+          <p className="px-3 pb-2 text-[11px] text-slate-500">
+            Writer: {list.writer} (change it on the Team page)
+            {list.vault && (
+              <>
+                {" · "}
+                <button
+                  className="text-cyan-400 hover:text-cyan-300"
+                  title="Books and plays are written to the vault's Books/ and Plays/ folders after every change; this writes them all now"
+                  onClick={() =>
+                    void send<{ written: number; failed: string[] }>("POST", "/api/books/vault").then(
+                      (r) => alert(`${r.written} written to your vault (Books/ and Plays/).${r.failed.length ? `\n\nFailed:\n${r.failed.join("\n")}` : ""}`),
+                      (e) => setError(errText(e)),
+                    )
+                  }
+                >
+                  Save all to vault
+                </button>
+              </>
+            )}
+          </p>
+        )}
         {error && <p className="px-3 text-xs text-rose-300">{error}</p>}
         {list?.books.map((b) => {
           const st = stageText(b);
@@ -1173,7 +1342,7 @@ export default function BooksPage() {
                 <span className={st.tone.split(" ").find((c) => c.startsWith("text-"))}>{b.running ?? st.text}</span>
                 <span className="text-slate-500">
                   {b.written}/{b.chapterTotal || "?"} {b.kind === "picture" ? "pp" : b.kind === "puzzle" ? "pz" : "ch"}
-                  {b.kind === "novel" || b.kind === "ebook" ? ` · ${num(b.words)} w` : ""}
+                  {b.kind === "novel" || b.kind === "ebook" || b.kind === "play" ? ` · ${num(b.words)} w` : ""}
                 </span>
               </div>
             </button>

@@ -43,6 +43,9 @@ export function builtinProviders(env: NodeJS.ProcessEnv = process.env): Provider
   // colibri runs large mixture-of-experts models on your own hardware, streaming
   // rarely used experts from disk. OpenAI-compatible, and local, so private context is allowed.
   if (env.COLIBRI_BASE_URL) list.push({ id: "colibri", name: "colibri (local)", kind: "openai", baseUrl: env.COLIBRI_BASE_URL.replace(/\/+$/, ""), local: true });
+  // Bonsai 27B (Prism ML): a 1-bit Qwen3.6-27B, about 4 GB, run by the Bonsai-demo server on the
+  // S8 or this PC. OpenAI-compatible and on your own network, so it counts as local.
+  if (env.BONSAI_BASE_URL) list.push({ id: "bonsai", name: "Bonsai 27B (local, 1-bit)", kind: "openai", baseUrl: env.BONSAI_BASE_URL.replace(/\/+$/, ""), local: true });
   const cloud: [string, string, string, string][] = [
     ["openai", "OpenAI", "https://api.openai.com/v1", "OPENAI_API_KEY"],
     ["openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"],

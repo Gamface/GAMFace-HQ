@@ -208,7 +208,8 @@ export function studioTools(opts: {
       "You can write lyrics yourself with studio.write_lyrics. Never say you can't write lyrics or reach the file: use these tools. " +
       "PICTURES: name a picture by its studio path (pictures/... or outputs/...), a picture's file name on this card, or a path on the PC. Picture tools never change the original: each makes a new file. " +
       "To fix part of a picture: studio.preview_picture with a question (Jarvis Vision looks at the grid and answers, e.g. with the pixel box around a thing), then studio.edit_picture with boxes in those pixels. " +
-      "For print covers under 300 dpi, studio.upscale_picture. For a title on artwork use studio.picture_text (real, sharp text) rather than asking the picture model to draw letters.",
+      "CLIPS FROM OTHER APPS (InstaDoodle whiteboard videos, ToonBee cartoons, phone videos): the user exports them to Downloads; studio.find_clips (recent_hours: 24 for what they just made), studio.add_clips into a media folder, then studio.make_video. You can't drive those apps themselves. " +
+        "For print covers under 300 dpi, studio.upscale_picture. For a title on artwork use studio.picture_text (real, sharp text) rather than asking the picture model to draw letters.",
     timeoutMs: 10 * 60_000,
     tools: [
       {
@@ -237,21 +238,21 @@ export function studioTools(opts: {
       },
       {
         name: "import_song",
-        description: "Adds an audio file from the user's Music folder to the studio library (and splits it into stems)",
+        description: "Adds an audio file from the user's Music folder to the studio library. It isn't split into stems unless split is true (adding vocals doesn't need stems)",
         inputSchema: {
           type: "object",
           properties: {
             path: { type: "string", description: "the file's path as the user wrote it (C:\\Users\\...\\Song.mp3) or as studio.find_music listed it" },
             title: { type: "string", description: "a title; defaults to the file name" },
-            split: { type: "boolean", description: "split into stems afterwards (default true)" },
+            split: { type: "boolean", description: "split into stems afterwards, for the mixer, practice tracks, karaoke or sheet music (default false)" },
           },
           required: ["path"],
         },
         readOnly: false,
         annotations: { destructiveHint: false },
         run: async (a) => {
-          const meta = (await studio("/songs/import", { method: "POST", body: { path: str(a.path, 1000), title: str(a.title, 120), split: a.split !== false } })) as StudioSong & { importedFrom?: string };
-          return { text: `Added "${meta.title}" (id ${meta.id}, ${Math.round(meta.duration ?? 0)} s) to the studio from ${meta.importedFrom}.${a.split !== false ? " It's being split into stems." : ""}` };
+          const meta = (await studio("/songs/import", { method: "POST", body: { path: str(a.path, 1000), title: str(a.title, 120), split: a.split === true } })) as StudioSong & { importedFrom?: string };
+          return { text: `Added "${meta.title}" (id ${meta.id}, ${Math.round(meta.duration ?? 0)} s) to the studio from ${meta.importedFrom}.${a.split === true ? " It's being split into stems." : ""}` };
         },
       },
       {
@@ -285,6 +286,8 @@ export function studioTools(opts: {
             style: { type: "string", description: "voice and delivery, e.g. 'female soul singer' or 'male rapper, aggressive'" },
             strength: { type: "number", description: "0.3-0.8: how freely ACE-Step reworks the track around the vocals (default 0.55)" },
             language: { type: "string", description: "language code, default en" },
+            then_videos: { type: "boolean", description: "when the song is done, also make a music video and Shorts from it (default false)" },
+            over_original: { type: "boolean", description: "only when the user insists the music stays exactly theirs: the vocals are split out of ACE-Step's take and laid over the original (rougher voice, can drift off the beat). Default false: ACE-Step's whole take" },
           },
           required: ["song"],
         },
@@ -300,6 +303,8 @@ export function studioTools(opts: {
             prompt: str(a.style, 300),
             ...(num(a.strength) !== undefined ? { strength: num(a.strength) } : {}),
             language: str(a.language, 8) || "en",
+            ...(a.over_original === true ? { over_original: true } : {}),
+            ...(a.then_videos === true ? { then_videos: true } : {}),
           });
           return { text: `Started "${job.title}" (job ${job.id}). It takes a few minutes; the finished song appears on the Studio page and in the library as "${song.title} (vocals)".\n\nLyrics used:\n${lyrics}` };
         },
@@ -350,6 +355,103 @@ export function studioTools(opts: {
           const list: Job[] = /^[a-f0-9]{12}$/.test(id) ? [(await studio(`/jobs/${id}`)) as Job] : (((await studio("/jobs")) as { jobs?: Job[] }).jobs ?? []).slice(0, 6);
           if (!list.length) return { text: "No studio jobs yet." };
           return { text: list.map((j) => `- ${j.title} (job ${j.id}): ${j.status}${j.progress ? `, ${j.progress}` : ""}${j.error ? ` — ${j.error}` : ""}${j.result?.message ? ` — ${j.result.message}` : ""}`).join("\n") };
+        },
+      },
+      {
+        name: "find_clips",
+        description: "Finds video clips (and photos) in the user's shared Downloads, Pictures and Music folders, e.g. cartoons and whiteboard videos exported from InstaDoodle or ToonBee. recent_hours lists what was saved lately, newest first",
+        inputSchema: {
+          type: "object",
+          properties: {
+            query: { type: "string", description: "words from the file name (optional)" },
+            recent_hours: { type: "number", description: "only files saved in the last N hours, newest first (e.g. 24)" },
+            photos: { type: "boolean", description: "include photos too (default: videos only)" },
+          },
+        },
+        readOnly: true,
+        run: async (a) => {
+          type Clip = { path: string; folder: string; sizeMB: number; modified: number };
+          const hours = num(a.recent_hours) ?? 0;
+          const out = (await studio(`/shared?kind=${a.photos ? "clips" : "video"}&q=${encodeURIComponent(str(a.query, 200))}&recent=${hours}`)) as { files?: Clip[]; error?: string };
+          if (out.error) return { text: out.error, isError: true };
+          const files = out.files ?? [];
+          if (!files.length) return { text: `No ${a.photos ? "clips or photos" : "video clips"}${hours ? ` saved in the last ${hours} hours` : ""}${str(a.query) ? ` matching "${str(a.query)}"` : ""} in the shared folders. Export the video from InstaDoodle or ToonBee to Downloads first.` };
+          return { text: files.slice(0, 40).map((f) => `- ${f.folder}: ${f.path} (${f.sizeMB} MB, ${new Date(f.modified).toLocaleString()})`).join("\n") };
+        },
+      },
+      {
+        name: "add_clips",
+        description: "Copies clips or photos from the shared PC folders into a studio media folder, ready for make_video. Name the files (as find_clips listed them) or pass recent_hours to take everything saved lately",
+        inputSchema: {
+          type: "object",
+          properties: {
+            paths: { type: "array", items: { type: "string" }, description: "files as find_clips listed them, or PC paths" },
+            recent_hours: { type: "number", description: "instead of paths: every video saved in the last N hours" },
+            folder: { type: "string", description: "the media folder to put them in, e.g. cartoons (default my-clips)" },
+          },
+        },
+        readOnly: false,
+        annotations: { destructiveHint: false },
+        run: async (a) => {
+          const folder = str(a.folder, 40) || "my-clips";
+          let paths = Array.isArray(a.paths) ? a.paths.map((p) => str(p, 1000)).filter(Boolean) : [];
+          const hours = num(a.recent_hours) ?? 0;
+          if (!paths.length && hours > 0) {
+            const out = (await studio(`/shared?kind=video&recent=${hours}`)) as { files?: { path: string; folder: string }[]; error?: string };
+            if (out.error) return { text: out.error, isError: true };
+            paths = (out.files ?? []).map((f) => f.path);
+          }
+          if (!paths.length) return { text: hours ? `No videos were saved in the shared folders in the last ${hours} hours.` : "Say which clips (studio.find_clips lists them) or pass recent_hours", isError: true };
+          const added: string[] = [];
+          const failed: string[] = [];
+          for (const path of paths.slice(0, 30)) {
+            try {
+              const r = (await studio("/media/import", { method: "POST", body: { path, folder } })) as { folder: string; name: string; already?: boolean };
+              added.push(`${r.name}${r.already ? " (already there)" : ""}`);
+            } catch (e) {
+              failed.push(`${path}: ${e instanceof Error ? e.message : String(e)}`);
+            }
+          }
+          const text = [added.length ? `In media folder "${folder}": ${added.join(", ")}.` : "", failed.length ? `Couldn't add: ${failed.join("; ")}` : "", added.length ? "Next: studio.make_video with clips=" + folder + "." : ""].filter(Boolean).join("\n");
+          return { text, isError: !added.length };
+        },
+      },
+      {
+        name: "make_video",
+        description:
+          "Makes a video from a media folder of clips (e.g. InstaDoodle or ToonBee exports added with add_clips): beat_edit (clips cut to a song's beat), themed_video (your clips plus AI pictures to a song, with a theme), narrated (a voiceover script over your clips, optional music), captions (subtitles on one clip), shorts (vertical/square cut-downs of one clip or a song)",
+        inputSchema: {
+          type: "object",
+          properties: {
+            kind: { type: "string", enum: ["beat_edit", "themed_video", "narrated", "captions", "shorts"] },
+            clips: { type: "string", description: "the media folder (from add_clips) for beat_edit, themed_video, narrated" },
+            video: { type: "string", description: "one clip, as folder/file name, for captions and shorts" },
+            song: { type: "string", description: "a studio song's title or id: the music (needed for beat_edit and themed_video; optional for narrated)" },
+            script: { type: "string", description: "narrated: the voiceover, one paragraph per scene" },
+            theme: { type: "string", description: "themed_video: what it's about" },
+            title: { type: "string" },
+            aspect: { type: "string", enum: ["16:9", "9:16", "1:1"], description: "default 16:9" },
+          },
+          required: ["kind"],
+        },
+        readOnly: false,
+        annotations: { destructiveHint: false },
+        run: async (a) => {
+          const kind = str(a.kind, 20);
+          const clips = str(a.clips, 60).replace(/^media\//, "");
+          const video = str(a.video, 200).replace(/^media\//, "");
+          const songRef = str(a.song, 200);
+          const song = songRef ? pickSong(await songs(), songRef) : null;
+          const base = { type: kind, title: str(a.title, 120) || undefined, aspect: str(a.aspect, 8) || "16:9" };
+          let body: Record<string, unknown>;
+          if (kind === "beat_edit") body = { ...base, media: clips && `media/${clips}`, song: song?.id, pace: "medium" };
+          else if (kind === "themed_video") body = { ...base, song: song?.id, theme: str(a.theme, 400) || undefined, sources: clips ? ["media", "ai"] : ["ai"], media: clips ? `media/${clips}` : undefined };
+          else if (kind === "narrated") body = { ...base, script: str(a.script, 8000), media: clips ? `media/${clips}` : undefined, music: song?.id, title: base.title ?? "Narrated video" };
+          else if (kind === "captions") body = { type: kind, video: video && `media/${video}`, burn: true };
+          else if (kind === "shorts") body = { type: kind, source: video ? `media/${video}` : undefined, song: video ? undefined : song?.id, title: base.title };
+          else return { text: "kind is beat_edit, themed_video, narrated, captions or shorts", isError: true };
+          const job = await startJob(body);
+          return { text: `Started ${job.title} (job ${job.id}). Videos take a few minutes; it lands on the Studio page (Videos). Check with studio.job_status.` };
         },
       },
       {

@@ -1,7 +1,8 @@
 """Mission Control voice service: Kokoro voiceovers, Whisper word timings, music beats.
 
   GET  /health                         -> { ok, ready, voices, whisper, error? }
-  POST /speak  { text, voice?, speed? } -> { audio (WAV, base64), seconds, words, voice }
+  POST /speak  { text, voice?, speed?, words?, fast? } -> { audio (WAV, base64), seconds, words, voice }
+                                         (words: false or fast: true: no Whisper word timings)
   POST /words  { audio (base64), text? } -> { words, seconds, text }
   POST /transcribe { audio (base64), prompt? } -> { text, seconds, model }
   POST /beats  { audio (base64) }        -> { tempo, beats, seconds }
@@ -183,8 +184,8 @@ class Handler(BaseHTTPRequestHandler):
                 if len(text) > MAX_TEXT:
                     return self.send(400, {"error": f"The narration is too long (at most {MAX_TEXT} characters)"})
                 speed = min(1.6, max(0.6, float(body.get("speed") or 1.0)))
-                # words: false skips Whisper (audiobooks need no word timings)
-                out = speak(text, str(body.get("voice") or DEFAULT_VOICE), speed, body.get("words", True) is not False)
+                # words: false (audiobooks) or fast: true (Live talk) skips Whisper: no word timings
+                out = speak(text, str(body.get("voice") or DEFAULT_VOICE), speed, body.get("words", True) is not False and body.get("fast") is not True)
             elif self.path == "/words":
                 if state["whisper"] is None:
                     return self.send(503, {"error": state["error"] or "Whisper isn't loaded"})

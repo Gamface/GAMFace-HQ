@@ -55,6 +55,24 @@ mixture-of-experts models on your own PC, keeping rarely used experts on disk. S
 `colibri/…` models appear on the Team page as a **local** provider, so the local-only lock and
 the private-context rule treat them like Ollama. `COLIBRI_MODEL` and `COLIBRI_BIG_MODEL` add the
 nicknames `colibri` and `colibri-big` (`switch Jarvis to colibri`).
+**Jarvis compares models himself.** Ask him: *"compare qwen3:14b, gemma3:27b and qwen3:30b,
+pull the ones I don't have"*. His `models.compare` tool (it asks first: it downloads 15–20 GB a
+model and uses the graphics card for a few minutes) gives each model the same checks on this
+PC's Ollama: tokens a second, first-answer time, how much fits on the graphics card, routing
+JSON and tool-call JSON (what the router and tools agent need), plus a writing sample. He ends
+with a recommendation; switching stays your call (Models page, or "switch the planner to …").
+Run it while HQ and ComfyUI are idle. `scripts/bench-models.sh` runs the same checks from WSL.
+
+**Bonsai 27B.** Prism ML's Ternary-Bonsai-2-27B (about 6 GB, runs on a CPU) served by
+openset-llm on the S8 (tested there: a 1,300-word chapter in about 6 minutes, tool choice 5/5,
+strict JSON 3/3, 7 GB of RAM; about 4x faster than plain llama.cpp). Set `BONSAI_BASE_URL`
+(S8: `http://192.168.4.101:8093/v1`, once it listens on the home network with a firewall rule
+that admits only GAMFace16; this PC: `http://host.docker.internal:<port>/v1`) and `BONSAI_MODEL`
+(default `openset-llm`, the API's model id) in `.env`: `bonsai/…` appears on the Team page as a
+**local** provider, with the nickname `bonsai` ("switch the writer to bonsai"). Use it for
+writing (book drafts, summaries) where a bigger brain helps and speed doesn't; it's weaker at
+choosing tools and strict JSON, so keep Tools, the router and the planner on Ollama, and give
+its agent a **Time limit** on the Team page if answers are slow.
 - Link the models you already have in Ollama with colibri's model linker instead of
   downloading them again.
 - A mid-size model held in RAM/VRAM answers at interactive speed. A very large one streamed
@@ -187,7 +205,7 @@ and everything else runs in the new **`studio` container**.
 
 | What | Where it runs |
 |---|---|
-| **Add vocals**: lyrics sung over your instrumental, in its tempo and key (found automatically). ACE-Step sings it, its vocals are split out and laid over your original; you also get ACE-Step's own take and the vocals alone. **✍ Write lyrics for me** writes them from a theme | Graphics card (ComfyUI); lyrics by the lead's model |
+| **Add vocals**: lyrics sung over your instrumental, in its tempo and key (found automatically). ACE-Step re-performs your original upload with the lyrics sung on it, and that whole take is the song (voice and music made together, so nothing is split and the voice stays clean). **Keep my instrumental exactly** instead splits the vocals out and lays them over your untouched original (rougher voice, can drift off the beat). **✍ Write lyrics for me** writes them from a theme | Graphics card (ComfyUI); lyrics by the lead's model |
 | **New songs**: ACE-Step 1.5, sung (with your lyrics, marked `[verse]`, `[chorus]`, `[bridge]`) or instrumental, 10 s to 10 min, with BPM, key, time signature and language | Graphics card (ComfyUI) |
 | **Stems**: vocals, drums, bass and other (Hybrid Demucs) | Graphics card with the stems node below; otherwise the CPU (same model, slower) |
 | **Stems mixer**: play every part in sync in the browser, mute, solo, levels | Your browser |
@@ -197,7 +215,7 @@ and everything else runs in the new **`studio` container**.
 | **DAW export**: one ZIP with every stem lined up at 0:00, a REAPER project and steps for Audacity and Ardour | CPU |
 
 Add audio with **+ Add audio** (MP3, WAV, FLAC, M4A, OGG, or a video's sound; up to 100 MB and
-20 minutes): it's split into stems straight away. Only use audio you have the right to use.
+20 minutes). It isn't split into stems until you press **Split into stems** (the mixer, practice tracks, karaoke, sheet music and DAW exports need stems; adding vocals doesn't). Only use audio you have the right to use.
 Everything lands in `mission-control/data/studio` (`library/` for songs and stems, `outputs/`
 for finished work), and each job's files play or download from the page.
 
@@ -292,6 +310,14 @@ Songs come from the music library; upload clips, photos and recordings into **me
 (up to 200 MB each, kept in `data/studio/media`). Finished videos play on the page and land in
 `data/studio/outputs`.
 
+**Clips from other apps** (InstaDoodle whiteboard videos, ToonBee cartoons, phone videos):
+export them to Downloads (`DOWNLOADS_DIR` in `.env`). Then either use **Add from your PC folders**
+under Your media (newest first; Add or Add all into the media folder), or ask Jarvis: "make a
+beat-cut video to All Blacks from the cartoons I exported today". His tools are
+`studio.find_clips` (with `recent_hours`), `studio.add_clips` (into a media folder) and
+`studio.make_video` (beat_edit, themed_video, narrated, captions, shorts); adding and making ask
+first. He can't drive InstaDoodle or ToonBee themselves: neither has an API.
+
 | Workflow | What you get |
 |---|---|
 | **Themed music video** | Real photos and video clips that fit the song's theme ("open road, sunset over the sea", or the song's own style when left empty), cut to the beat with lyrics and a title. Footage comes from **free stock** (Pexels and Pixabay: get free keys at pexels.com/api and pixabay.com/api/docs and put them in `PEXELS_API_KEY` / `PIXABAY_API_KEY` in `.env`), **photo-real AI pictures** from ComfyUI on the graphics card, and/or **your media folder**, in any mix. Every stock shot's photographer and page goes in `credits.txt`; the footage is kept as a media folder (`themed-<title>`) so you can reuse or trim it |
@@ -329,6 +355,55 @@ API (through the harness): `GET /api/studio/health|songs|jobs|outputs`, `GET /ap
 `DELETE /api/studio/outputs/<path>` (to the trash),
 `POST /api/studio/jobs/:id/cancel`, `GET /api/studio/files/<path>` (`?download=1`).
 
+## Automations
+
+HQ does these by itself. Each can be turned off in `.env`.
+
+| Automation | What happens | Setting |
+|---|---|---|
+| **ComfyUI on demand** | A studio job that needs ComfyUI (songs, vocals, upscale, repaint, AI pictures) while it's down asks the PC to start it and waits up to 2½ minutes, instead of failing. Needs a one-time `sudo bash scripts/setup-comfy-autostart.sh` in WSL (a small service that runs the *Mission Control ComfyUI* scheduled task when asked). | `COMFY_START_WAIT` |
+| **Auto-retry** | A studio job that failed only because ComfyUI wasn't running runs again by itself when ComfyUI is back (once, within a day). | always on |
+| **Health watch** | ComfyUI, Ollama and the voice service are checked every 3 minutes; a notice when one goes down or comes back (also on Telegram with `HQ_TELEGRAM_ALERTS=on`; off by default because Telegram belongs to Jarvis Studio on the S8). | always on |
+| **Watch folders** | New videos saved in Downloads (InstaDoodle, ToonBee, phone exports) go into the studio's media folder `from-downloads`. Audio you drop in `Music\HQ Inbox` is added to the studio library (not split). Only files saved after the watcher started count; you get a notice. | `WATCH_CLIPS`, `WATCH_MUSIC_FOLDER` |
+| **Song → video** | Tick **Then make videos** on Add vocals (or ask Jarvis): when the song is done it's split and a music video (16:9, lyrics) and Shorts (9:16 and square, captions) are made. | per song |
+| **Book autopilot** | Tick **Autopilot** on New book (or on a book's page): the outline is approved by itself, and a finished book gets its listing kit and ebook cover; you're told it's ready for KDP. | per book |
+| **Vault inbox** | Any vault note tagged `#hq/task` (in the text or front matter tags) becomes a card; an edited note makes a new card. With `VAULT_PLAY_IDEAS=on` (off by default: plays belong to Jarvis Studio on the S8), a note in `Plays/Ideas/` becomes a new play. Notes are only read. | `VAULT_INBOX`, `VAULT_PLAY_IDEAS` |
+| **Codex nightly** | Lines like `- [ ] my-project: fix the failing tests` in the vault note `HQ/Codex queue.md` run as Codex jobs at night, one after another, each once; a notice and Telegram message list the results. Tick the lines yourself when you're happy. | `CODEX_NIGHTLY=02:30` (off when empty) |
+| **Suggested routines** | On the Routines page: **Morning brief**, **Book niche scout**, **Weekly vault review** and **Weekly content pack**, one click each (to the dashboard; change it per routine). Routines are read-only: they report and write, and never change anything. | per routine |
+
+Nothing here posts or publishes anything, and anything that deletes or overwrites still asks you.
+**Who does what:** GAMFace16 (HQ) is the GPU and render worker (songs, vocals, stems, upscales,
+videos, local models); Jarvis Studio on the S8 owns books, plays, Drive and Telegram. That's why
+`VAULT_BOOKS`, `VAULT_PLAY_IDEAS` and `HQ_TELEGRAM_ALERTS` are off unless you turn them on.
+`GET /api/automations` shows the health watch, vault inbox and Codex nightly status.
+
+## Live talk: talk with Jarvis out loud
+
+The **🎙 Live** button (bottom right, on every page) starts a spoken call with Jarvis. It all
+runs on this PC: the voice service's Whisper hears you and Kokoro speaks (the voice is the
+brand voice from Assets). Ideas from The AI Automators' HAL 9001 guide, on HQ's own stack.
+
+- **Just talk.** The page listens all the time with the browser's echo cancellation, notices
+  when you start and stop talking, and sends each thing you say to Whisper.
+- **Quick replies.** Jarvis answers in a sentence or two and starts speaking after the first
+  sentence is written, so the first words usually come in 1–3 seconds. Nothing is read out as
+  markdown, lists or links.
+- **Interrupt him.** Talk over Jarvis and he stops and listens.
+- **Tools out loud.** Studio, books, pictures, clips and Codex work through his tools. Anything
+  that changes something is asked first: "Shall I studio add vocals for All Blacks? Yes or
+  no?" Say yes or no. Silence for a minute counts as no.
+- **Bigger jobs on the board.** Research, browsing, coding and file work become cards (source
+  *voice*); Jarvis says "That's on the board" and, when the card finishes, its headline.
+- **"Still on it."** when a turn has been quiet for 5 seconds.
+- **Hang-up.** The call hangs up after 2 minutes of quiet, or with **Hang up**. **Mute** stops
+  listening without hanging up. **Hide** keeps the call going while you use HQ.
+
+Notes: the microphone works on `http://localhost` (this PC) or an `https` address only, so on
+your phone it needs an https link. Live talk uses the planner's model (Models page), and waits
+its turn on the graphics card if a card is using the same local model. Use headphones if Jarvis
+keeps hearing himself. API: `POST /api/live/hear`, `POST /api/live/turn` (JSON lines),
+`POST /api/live/cancel`, `GET /api/live/news`, `POST /api/live/hangup`, `GET /api/live/status`.
+
 ## Codex: coding jobs on your ChatGPT subscription
 
 The **`codex` container** runs OpenAI's Codex CLI, signed in with your ChatGPT account, so
@@ -349,7 +424,82 @@ projects so you can review or undo what Codex changed. If jobs fail with sandbox
 `CODEX_SANDBOX=danger-full-access` in `.env`: the container itself, with only `~/code` in it, is
 then the boundary. Tests: `docker compose run --rm codex node --test test.mjs`.
 
-## Books: novels, ebooks, picture books and puzzle books
+## Evidence with every answer (OpenNotebookLM)
+
+[OpenNotebookLM](https://github.com/Gamface/opennotebook) (our copy of tom1030507's MIT project)
+runs next to HQ on GAMFace16 and answers from your sources with citations. HQ keeps that
+evidence instead of flattening it into an answer: each claim keeps the excerpt that supports
+it, where it is (page, section, offsets, video timestamp) and whether OpenNotebookLM's own
+check found it supported. **Every citation opens the passage from HQ**: a page that fetches the
+source and highlights the cited span (`/notebook/passage`), or YouTube at the cited moment.
+
+Install it with `bash hq/setup.sh` in the opennotebook repo (see its `hq/README.md`): it
+writes `ONLM_URL`, `ONLM_WEB_URL`, `ONLM_API_KEY` and `ONLM_VAULT_PROJECT` into HQ's `.env`,
+then restart the harness.
+
+- **Book research packs.** On a chapter (Books page), **Make the research pack**: a table of the
+  chapter's claims, each with its supporting passage, its kind (source, **scripture**,
+  **commentary**, or **your own application** when nothing is cited) and your review status
+  (approved, needs work, leave out). The book's HQ sources are sent to its notebook project
+  ("Book: <title>") first; add more there. The next draft is written from the pack, keeping
+  sources and application apart, and each draft records the pack it used (the last 10 packs are
+  kept). Jarvis: `books.research_pack`.
+- **Watch this for me** (`notebook.watch_video`): a YouTube link is imported into the "HQ ideas"
+  project and answered as three separate questions (what the creator claims; what HQ already
+  supports, cited against a "HQ capabilities" source built from Jarvis's tools; one small test to
+  run on GAMFace16), linking to the cited moments. If the import fails, Jarvis says why and takes
+  a pasted transcript.
+- **Ask your vault** (`notebook.ask_vault`): answers from the watched vault folder (one folder to
+  start, read-only), listing each cited note with its status and date, and flagging a draft
+  newer than the latest approved note ("the decision may be about to change").
+- **The fallback never passes for an answer.** When OpenNotebookLM's model connection fails it
+  returns excerpts only, marked `model_used: "fallback"`. HQ marks every such answer and pack
+  with a warning, and the health watch asks it a real question every hour: a notice says when
+  its model isn't answering. `GET /api/notebook/status` shows it.
+
+## Fast web research (web.research)
+
+Jarvis's `web.research` tool researches a question on the live web and answers with sources: a
+short summary and a table (prices, competitors, Amazon/KDP niches, facts). Ask him things like
+*"research the best podcast mics under $100, as a table with price and link"*. It's read-only,
+so routines can use it (the **Book niche scout** routine does).
+
+- **Local first:** the `webagent` service ([firecrawl/web-agent](https://github.com/firecrawl/web-agent),
+  MIT, pinned) searches and reads several pages at once. Firecrawl's service fetches the pages
+  (`FIRECRAWL_API_KEY` in `.env`, from firecrawl.dev) and your Ollama model does the thinking
+  (`WEBAGENT_MODEL`, default `qwen3:14b`; it needs good tool calling, so run `models.compare`
+  and pick one that passes both JSON checks).
+- **ChatGPT as the fallback:** if web-agent isn't set up, fails, takes over 10 minutes or comes
+  back with next to nothing, the Codex worker researches it instead with live web search on your
+  ChatGPT login (`codex exec --search`, read-only, in an empty folder, no project touched).
+- The answer says which one answered. Questions go to Firecrawl or OpenAI, so a question built
+  from your private notes asks first, like any tool.
+- It can't use your logins or do anything on a site: that's still the **browser agent**.
+- Without `FIRECRAWL_API_KEY`, `web.research` uses Codex only. The webagent image is built from
+  GitHub the first time (`docker compose up -d --build webagent`).
+
+## Books: novels, ebooks, picture books, puzzle books and plays
+
+**Plays.** Pick **Play / screenplay** on New book, then a **stage play** (12 scenes of about
+1,500 words: dialogue as `**NAME:** line`, stage directions in italics) or a **screenplay**
+(30 scenes of about 700 words, roughly a feature: `**INT. KITCHEN — NIGHT**` scene headings,
+present-tense action, dialogue). The Writer plans a story bible with the cast, settings and
+act structure, outlines the scenes for you to edit and approve, then writes them one at a time,
+like a novel. Exports (Markdown, EPUB, PDF, KDP) work the same, with "Scene 1: …" headings.
+
+**In your vault** (off by default: books, plays, Drive and Telegram belong to Jarvis Studio on
+the S8, and two writers in the shared vault make duplicates; set `VAULT_BOOKS=on` in `.env` if
+HQ takes books over). When on, every book and play is also written as Markdown into your vault
+(the NAS), a few seconds after each change: `Books/<Title>/` or `Plays/<Title>/`, with `<Title>.md` (the
+manuscript, with front matter: kind, status, words, `hq_id`), `<Title> - Plan.md` (the brief,
+story bible and outline) and `cover.png` when there is one. Renaming a book moves its folder.
+They're readable in Obsidian and go to the NAS and the vault's GitHub backup. Edit books in HQ:
+the vault copy is replaced when the book changes. Deleting a book in HQ leaves its vault copy.
+Each book's page shows where it is; **Save all to vault** on the Books list writes them all now
+(HQ also does this when it starts). Only a mounted vault (one with its `HQ` folder) is written
+to. These folders are outside `HQ/`, so the brain
+doesn't load whole manuscripts as canon.
+
 
 The **Books** page (book icon) makes whole books: novels, nonfiction ebooks, children's
 picture books and puzzle books. They can be written from a short brief or **repurposed

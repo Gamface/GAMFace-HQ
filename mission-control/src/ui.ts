@@ -19,6 +19,13 @@ import {
 import { BrowserSession, Frame, SEARCH_SITES } from "./hq/browser";
 import { runBrowserAgent } from "./hq/browser-agent";
 import { runToolAgent } from "./hq/tool-agent";
+import { BookVault } from "./hq/book-vault";
+import { modelTools } from "./hq/model-bench";
+import { webTools } from "./hq/web-research";
+import { Notebook, findSpan, whereIs, type Evidence } from "./hq/notebook";
+import { notebookTools, researchPack, type ResearchPack } from "./hq/notebook-tools";
+import { Done, HealthWatch, codexChores, nextAt, playIdeas, taskNotes, wantsScreenplay } from "./hq/automations";
+import { LiveSessions, isNoise, liveTurn, type LiveDeps, type LiveEvent } from "./hq/live";
 import { studioTools, writeLyrics } from "./hq/studio-tools";
 import { StreamGuard, redact } from "./hq/guard";
 import { Hive } from "./hq/hive";
@@ -84,7 +91,7 @@ import { Changes, rootLabel } from "./hq/changes";
 import type { Root } from "./hq/changes";
 import { Workspace, extractFileOps, namedWorkspace, workspaceBlock } from "./hq/workspace";
 import type { PinnedElement } from "./hq/browser";
-import { readFileSync as readFileSyncFs, readdirSync as readdirSyncFs, statSync as statSyncFs } from "node:fs";
+import { existsSync, readFileSync, readFileSync as readFileSyncFs, readdirSync as readdirSyncFs, statSync as statSyncFs } from "node:fs";
 import type { Asset, Brand } from "./hq/assets";
 import { upcoming, parseSchedule, validTimeZone } from "./hq/schedule";
 
@@ -165,6 +172,8 @@ const models = new ModelRegistry(store, {
   // "switch Jarvis to colibri" / "colibri-big", when a colibri server is configured
   colibriModel: process.env.COLIBRI_BASE_URL ? process.env.COLIBRI_MODEL || undefined : undefined,
   colibriBigModel: process.env.COLIBRI_BASE_URL ? process.env.COLIBRI_BIG_MODEL || undefined : undefined,
+  // "switch the writer to bonsai", when a Bonsai 27B server is configured
+  bonsaiModel: process.env.BONSAI_BASE_URL ? process.env.BONSAI_MODEL || "openset-llm" : undefined,
 });
 
 /**
@@ -192,11 +201,33 @@ const TOOLS_URL = process.env.TOOLS_URL || "";
 // The music studio's own tools for Jarvis (find and add tracks, lyrics, vocals, songs) run here
 // Coding jobs on your ChatGPT subscription: the Codex worker (codex/, docker-compose.yml)
 const CODEX_URL = (process.env.CODEX_URL || "").replace(/\/+$/, "");
+// OpenNotebookLM (github.com/Gamface/opennotebook, hq/setup.sh writes these): evidence with every answer
+const notebook = process.env.ONLM_URL && process.env.ONLM_API_KEY ? new Notebook(process.env.ONLM_URL.replace(/\/+$/, ""), process.env.ONLM_API_KEY) : null;
+// How the browser reaches this harness, for links that open a cited passage
+const HQ_PUBLIC_URL = (process.env.HQ_PUBLIC_URL || "http://127.0.0.1:3010").replace(/\/+$/, "");
+const passageLink = (e: Omit<Evidence, "link">) =>
+  `${HQ_PUBLIC_URL}/notebook/passage?doc=${encodeURIComponent(e.docId)}${e.start !== undefined && e.end !== undefined ? `&s=${e.start}&e=${e.end}` : ""}&q=${encodeURIComponent(e.excerpt.replace(/\s+/g, " ").slice(0, 160))}`;
+// Fast web research (firecrawl/web-agent), when FIRECRAWL_API_KEY is set: see hq/web-research.ts
+const WEBAGENT_URL = process.env.FIRECRAWL_API_KEY ? (process.env.WEBAGENT_URL || "").replace(/\/+$/, "") : "";
 // Jarvis's book tools (cover colours, the ebook cover) run here too
 const tools = new ToolsClient(TOOLS_URL.replace(/\/+$/, ""), [
   ...(CODEX_URL ? [codexTools()] : []),
   ...(STUDIO_URL ? [studioTools({ studio: studioFetch, chat: roleJson("planner"), cardFile: (name) => files.read(name), look: lookAtPicture })] : []),
   booksTools(),
+  // Fast web research: web-agent on a local model first, Codex web search (ChatGPT) as the fallback
+  ...(WEBAGENT_URL || CODEX_URL
+    ? [
+        webTools({
+          webagent: WEBAGENT_URL ? (sub, init) => webagentFetch(sub, init) : null,
+          codex: CODEX_URL ? (sub, init) => codexFetch(sub, init) : null,
+          localModel: process.env.WEBAGENT_MODEL || "qwen3:14b",
+        }),
+      ]
+    : []),
+  // OpenNotebookLM: "watch this for me" and "ask your vault", with citations that open the passage
+  ...(notebook ? [notebookTools({ nb: notebook, link: passageLink, capabilities: () => hqCapabilities(), vaultProject: process.env.ONLM_VAULT_PROJECT || undefined })] : []),
+  // Jarvis compares local models himself (models.compare): speed, fit, JSON, writing
+  modelTools(OLLAMA_BASE_URL.replace(/\/+$/, ""), () => models.resolve("planner").ref),
 ]);
 // Logos, pictures, clips, music and fonts the Coder may use, and the brand
 const assets = new Assets(DATA_DIR);
@@ -1706,6 +1737,23 @@ async function runBackgroundJob() {
 // One model call at a time, between cards: a card that arrives while a chapter is being
 // written waits for that chapter, never for the whole book. See src/hq/books.ts.
 const books = new BookStore(path.join(DATA_DIR, "books"));
+// Books and plays are also written into the vault as Markdown (Books/<Title>/, Plays/<Title>/),
+// a few seconds after each change. Off unless VAULT_BOOKS=on: books and plays belong to Jarvis
+// Studio on the S8, whose vault sync would otherwise see two writers. See hq/book-vault.ts.
+const bookVault = new BookVault(process.env.VAULT_BOOKS === "on" ? OBSIDIAN_VAULT : "", {
+  mapFile: path.join(DATA_DIR, "books-vault.json"),
+  cover: (b) => {
+    const c = bookCover(b);
+    return c ? { data: c.data, ext: c.mime.split("/")[1].replace("jpeg", "jpg") } : undefined;
+  },
+  log: (line) => hive.log("writer", "vault", line),
+});
+books.onSave = (b) => bookVault.schedule(b);
+setTimeout(() => {
+  if (!bookVault.enabled()) return;
+  const r = bookVault.writeAll(books.list());
+  console.log(`Vault: ${r.written} books and plays written to Books/ and Plays/${r.failed.length ? `; failed: ${r.failed.join("; ")}` : ""}`);
+}, 8000);
 const BOOK_STEP_TIMEOUT_MS = Number(process.env.BOOK_STEP_TIMEOUT_MS) || 30 * 60_000;
 /** The book step running now, and what the model has written so far (shown live on the Books page) */
 let bookRun: { id: string; step: BookStep; label: string; controller: AbortController; text: string; startedAt: number } | null = null;
@@ -1738,6 +1786,43 @@ const bookModel: BookModel = {
     : {}),
 };
 
+/** Messages you on Telegram (the first allowed chat) when Telegram is on. */
+function tellOwner(text: string) {
+  // Off unless HQ_TELEGRAM_ALERTS=on: Telegram belongs to Jarvis Studio on the S8
+  if (process.env.HQ_TELEGRAM_ALERTS !== "on") return;
+  const chat = [...TELEGRAM_ALLOWED][0];
+  if (telegram && chat) telegram.send(chat, text).catch((e) => hive.log("telegram", "error", String(e)));
+}
+
+/**
+ * Book autopilot: the outline is approved by itself; a finished book asks for its listing kit,
+ * and once that's written the ebook cover is made and you're told it's ready for KDP.
+ */
+function bookAutopilot(book: Book, name: string) {
+  if (book.stage === "review" && book.chapters.length) {
+    book.stage = "writing";
+    book.paused = false;
+    hive.log("writer", "book", `autopilot approved the outline of ${name} (${book.chapters.length} parts)`);
+    return;
+  }
+  if (book.stage !== "done" || book.autopilotDone) return;
+  if (!book.listing) {
+    book.wantListing = true;
+    return;
+  }
+  book.autopilotDone = true;
+  makeEbookCover(book)
+    .catch((e) => {
+      hive.log("writer", "error", `autopilot couldn't make the ebook cover for ${name}: ${e instanceof Error ? e.message : e}`);
+      return null;
+    })
+    .then((cover) => {
+      const text = `${name} is ready for KDP: manuscript, listing kit${cover ? " and ebook cover" : ""} are on the Books page (download the KDP files there).`;
+      notices.add("book", `book:${book.id}`, text);
+      tellOwner(`📚 ${text}`);
+    });
+}
+
 async function runBookJob() {
   const next = books.next();
   if (!next) return;
@@ -1753,6 +1838,7 @@ async function runBookJob() {
     book.error = undefined;
     book.failures = 0;
     settle(book);
+    if (book.autopilot) bookAutopilot(book, name);
     if (book.stage === "review") notices.add("book", `book:${book.id}`, `The outline for ${name} is ready: check it on the Books page, then approve it to start writing.`);
     if (book.stage === "done") {
       const words = book.chapters.reduce((n, c) => n + (c.words ?? 0), 0);
@@ -2577,6 +2663,7 @@ function bookView(b: Book) {
   const step = nextStep(b);
   return {
     ...bookDetail(b),
+    vaultPath: bookVault.enabled() ? bookVault.where(b) : null,
     next: step ? describeStep(b, step) : null,
     running: run ? { label: run.label, step: run.step, text: run.text.slice(-8000), startedAt: run.startedAt } : null,
   };
@@ -2618,7 +2705,131 @@ app.get("/api/books", (req, res) => {
     pictures: Boolean(tools),
     voice: Boolean(voice),
     trims: Object.keys(TRIMS).filter((t) => t !== "letter"),
+    vault: bookVault.enabled(),
   });
+});
+
+// Writes every book and play into the vault now (they're also written after each change)
+// --- OpenNotebookLM: evidence, research packs, passages -----------------------------------
+
+/** What HQ can do, as a source for "does HQ already support this?" (watch_video). */
+async function hqCapabilities(): Promise<string> {
+  const servers = await tools.list().catch(() => []);
+  const toolLines = servers.flatMap((sv) => (sv.ok ? sv.tools.map((t) => `- ${sv.name}.${t.name}: ${t.description}`) : []));
+  return [
+    "HQ (Mission Control) capabilities, on GAMFace16 (Windows 11, AMD RX 9060 XT 16 GB, 32 GB RAM, WSL, Docker, Ollama on port 11435, ComfyUI).",
+    "Agents: Jarvis (planner/lead), coder, browser (a real browser with the user's logins; actions need approval), file (the user's vault notes), tools, vision. A board of cards, routines on a schedule, approvals, a brain (Postgres memories plus the vault's HQ/ notes as canon).",
+    "Studio: songs and add-vocals with ACE-Step 1.5 in ComfyUI on the GPU; stem splitting; practice, karaoke, sheet music, DAW stem exports; pictures with Z-Image Turbo, upscaling, repainting, text on pictures, SVG designs; audiobooks with Kokoro.",
+    "Videos: Remotion explainers with Kokoro voiceovers and Whisper captions; music videos, beat-cut edits, themed videos, Shorts, narrated videos; clips imported from Downloads (InstaDoodle, ToonBee).",
+    "Books: novels, ebooks, picture books, puzzle books, plays and screenplays; KDP files, listing kits, covers. Live talk: a local voice call with Jarvis (Whisper and Kokoro), interruptible.",
+    "Automations: ComfyUI on demand and auto-retry, health watch, watch folders, book autopilot, vault inbox (#hq/task notes become cards), Codex nightly. Coding jobs with the Codex CLI on a ChatGPT subscription. Local models compared with models.compare. Optional Bonsai 27B on the S8.",
+    "Web research: web.research (firecrawl/web-agent on a local model, Codex web search as the fallback).",
+    "",
+    "Installed tools:",
+    ...toolLines,
+  ].join("\n");
+}
+
+/** A chapter's research pack from the book's notebook (its HQ sources are sent there first). */
+async function makePack(b: Book, n: number): Promise<ResearchPack> {
+  if (!notebook) throw new Error("OpenNotebookLM isn't connected (ONLM_URL and ONLM_API_KEY: run hq/setup.sh in the opennotebook repo)");
+  const ch = b.chapters[n];
+  if (!ch) throw new Error(`There's no chapter ${n + 1} (the book has ${b.chapters.length})`);
+  if (!b.notebook) b.notebook = { project: await notebook.project(`Book: ${b.title || "Untitled"} (${b.id})`, `Sources for “${b.title || "Untitled"}”, from Mission Control. Add more sources here.`), synced: [] };
+  const fresh: string[] = [];
+  for (const src of b.sources ?? []) {
+    if (b.notebook.synced.includes(src.id)) continue;
+    fresh.push(await notebook.addText(b.notebook.project, src.name, src.text));
+    b.notebook.synced.push(src.id);
+    books.save(b);
+  }
+  for (const id of fresh) await notebook.waitReady(id, 5 * 60_000);
+  const docs = await notebook.documents(b.notebook.project);
+  if (!docs.some((d) => d.status === "ready"))
+    throw new Error(`The book's notebook has no sources yet: add them to the book in HQ, or in OpenNotebookLM (${process.env.ONLM_WEB_URL || "the notebook web app"}, project “Book: ${b.title}”)`);
+  const pack = await researchPack(notebook, b.notebook.project, { book: b.title || "Untitled", title: ch.title, beats: ch.beats, note: ch.note }, passageLink);
+  if (ch.pack) ch.packs = [ch.pack, ...(ch.packs ?? [])].slice(0, 10);
+  ch.pack = pack;
+  books.save(b);
+  hive.log("writer", "book", `research pack for “${b.title}” chapter ${n + 1}: ${pack.claims.length} claims${pack.fallback ? " (fallback: excerpts only)" : ""}`);
+  return pack;
+}
+
+app.post("/api/books/:id/chapters/:n/pack", requireToken, async (req, res) => {
+  const b = bookOr404(req, res);
+  if (!b) return;
+  try {
+    await makePack(b, Number(req.params.n));
+    res.json(bookView(b));
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+// Your review of one claim: its status (approved, needs-work, rejected) and kind
+app.patch("/api/books/:id/chapters/:n/pack/claims/:i", requireToken, (req, res) => {
+  const b = bookOr404(req, res);
+  if (!b) return;
+  const claim = b.chapters[Number(req.params.n)]?.pack?.claims[Number(req.params.i)];
+  if (!claim) return res.status(404).json({ error: "No such claim" });
+  const body = (req.body ?? {}) as { status?: unknown; role?: unknown };
+  if (typeof body.status === "string") {
+    if (!["unreviewed", "approved", "needs-work", "rejected"].includes(body.status)) return res.status(400).json({ error: "status is unreviewed, approved, needs-work or rejected" });
+    claim.status = body.status as typeof claim.status;
+  }
+  if (typeof body.role === "string") {
+    if (!["source", "scripture", "commentary", "application"].includes(body.role)) return res.status(400).json({ error: "role is source, scripture, commentary or application" });
+    claim.role = body.role as typeof claim.role;
+  }
+  books.save(b);
+  res.json(bookView(b));
+});
+
+const esc = (t: string) => t.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+// A cited passage, opened from HQ: the source's text with the passage highlighted
+app.get("/notebook/passage", async (req, res) => {
+  if (!notebook) return res.status(404).send("OpenNotebookLM isn't connected");
+  const doc = String(req.query.doc ?? "");
+  if (!/^[A-Za-z0-9-]{8,64}$/.test(doc)) return res.status(400).send("Bad document id");
+  try {
+    const [d, content] = await Promise.all([notebook.doc(doc), notebook.content(doc)]);
+    const num = (v: unknown) => (typeof v === "string" && /^\d+$/.test(v) ? Number(v) : undefined);
+    const span = findSpan(content, num(req.query.s), num(req.query.e), String(req.query.q ?? ""));
+    const [a, z] = span ?? [0, 0];
+    const from = Math.max(0, a - 2500);
+    const to = Math.min(content.length, (span ? z : 0) + 2500);
+    const body = span
+      ? `${from > 0 ? "…" : ""}${esc(content.slice(from, a))}<mark id="hit">${esc(content.slice(a, z))}</mark>${esc(content.slice(z, to))}${to < content.length ? "…" : ""}`
+      : `<p class="note">The exact passage wasn't found in the current text (the source may have changed since it was cited). The start of the source:</p>${esc(content.slice(0, 5000))}`;
+    res.type("html").send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(d.title)}</title>
+<style>body{font:16px/1.6 system-ui,sans-serif;max-width:760px;margin:24px auto;padding:0 16px;background:#0f172a;color:#cbd5e1}h1{font-size:18px;color:#f1f5f9}a{color:#67e8f9}.meta{font-size:13px;color:#94a3b8}.text{white-space:pre-wrap;background:#020617;border:1px solid #1e293b;border-radius:8px;padding:16px}mark{background:#facc15;color:#0f172a;padding:1px 2px;border-radius:2px}.note{color:#fbbf24}</style></head>
+<body><h1>${esc(d.title)}</h1><p class="meta">${esc(d.source_type)}${d.source_url ? ` · <a href="${esc(d.source_url)}" target="_blank" rel="noopener">original</a>` : ""}${process.env.ONLM_WEB_URL ? ` · <a href="${esc(process.env.ONLM_WEB_URL)}" target="_blank" rel="noopener">open the notebook</a>` : ""}${d.updated_at ? ` · updated ${esc(d.updated_at.slice(0, 10))}` : ""}</p>
+<div class="text">${body}</div><script>document.getElementById("hit")?.scrollIntoView({block:"center"})</script></body></html>`);
+  } catch (e) {
+    res.status(502).send(esc(e instanceof Error ? e.message : String(e)));
+  }
+});
+
+// Is the notebook there, and does its model really answer (not the excerpts-only fallback)?
+const notebookModel = { at: 0, ok: true, model: null as string | null | undefined };
+async function notebookHealthy(): Promise<boolean> {
+  if (!notebook || !(await notebook.ready())) return false;
+  if (Date.now() - notebookModel.at > 60 * 60_000) {
+    const r = await notebook.modelAnswers().catch(() => ({ ok: false, model: null }));
+    Object.assign(notebookModel, { at: Date.now(), ok: r.ok, model: r.model });
+  }
+  return notebookModel.ok;
+}
+app.get("/api/notebook/status", async (_req, res) => {
+  if (!notebook) return res.json({ configured: false });
+  const ready = await notebook.ready();
+  res.json({ configured: true, ready, model: notebookModel.model ?? null, fallback: notebookModel.at ? !notebookModel.ok : null, checkedAt: notebookModel.at || null, webUrl: process.env.ONLM_WEB_URL || null });
+});
+
+app.post("/api/books/vault", requireToken, (_req, res) => {
+  if (!bookVault.enabled()) return res.status(400).json({ error: "The vault isn't there (VAULT_DIR in .env, and is the NAS mounted?), or VAULT_BOOKS isn't on in .env (books and plays belong to Jarvis Studio on the S8 by default)" });
+  res.json(bookVault.writeAll(books.list()));
 });
 
 app.get("/api/books/:id", (req, res) => {
@@ -2640,11 +2851,14 @@ app.patch("/api/books/:id", requireToken, (req, res) => {
   const b = bookOr404(req, res);
   if (!b) return;
   const body = (req.body ?? {}) as Record<string, unknown>;
-  const edits = Object.keys(body).filter((k) => k !== "paused");
+  // Pausing and switching autopilot work while a step runs
+  const edits = Object.keys(body).filter((k) => k !== "paused" && k !== "autopilot");
   if (edits.length && isRunning(b)) return res.status(409).json({ error: `Wait for “${bookRun!.label}” to finish, or pause the book first` });
   if (typeof body.cover === "string" && body.cover && !uploads.exists(body.cover)) return res.status(400).json({ error: "Unknown picture: upload it first" });
   const err = editBook(b, body);
   if (err) return res.status(400).json({ error: err });
+  // Autopilot switched on for a book waiting on you (an outline to approve, a finished book)
+  if (body.autopilot === true && !isRunning(b)) bookAutopilot(b, `“${b.title || "Untitled"}”`);
   if (body.paused === true && b.stage !== "done") {
     b.paused = true;
     if (isRunning(b)) bookRun!.controller.abort();
@@ -2863,7 +3077,7 @@ async function makeEbookCover(b: Book): Promise<{ name: string; url: string; not
   const firstPicture = b.kind === "picture" ? b.chapters.find((c) => c.image)?.image : undefined;
   const picBuf = front?.data ?? (firstPicture ? files.read(firstPicture) : null);
   const image = front ? `data:${front.mime};base64,${front.data.toString("base64")}` : firstPicture ? (bookImageUri(firstPicture) ?? undefined) : undefined;
-  const svg = ebookCoverSvg({ title: b.title || "Untitled", subtitle: b.subtitle, author: b.author, blurb: "", image, palette: b.coverColors, finished: Boolean(front && b.coverHasText), serif: b.kind === "novel" || b.kind === "ebook" });
+  const svg = ebookCoverSvg({ title: b.title || "Untitled", subtitle: b.subtitle, author: b.author, blurb: "", image, palette: b.coverColors, finished: Boolean(front && b.coverHasText), serif: b.kind === "novel" || b.kind === "ebook" || b.kind === "play" });
   const png = (await studioFetch("/pictures/svg", { method: "POST", body: { svg, title: `${b.title || "book"}-ebook-cover` } })) as { file: string };
   const jpg = (await studioFetch("/pictures/convert", { method: "POST", body: { picture: png.file, to: "jpg" } })) as { file: string; preview?: string };
   const r = await fetch(`${STUDIO_URL}/files/${jpg.file.split("/").map(encodeURIComponent).join("/")}`, { signal: AbortSignal.timeout(60_000) });
@@ -2927,6 +3141,19 @@ app.delete("/api/books/:id/chapters/:n/speak", requireToken, (req, res) => {
 });
 
 /** The Codex worker: coding jobs in ~/code, signed in with your ChatGPT account. */
+/** The webagent service (firecrawl/web-agent's API). Research takes minutes on a local model. */
+async function webagentFetch(sub: string, init: { method?: string; body?: unknown } = {}): Promise<unknown> {
+  const r = await fetch(`${WEBAGENT_URL}${sub}`, {
+    method: init.method ?? "GET",
+    headers: { "Content-Type": "application/json" },
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    signal: AbortSignal.timeout(12 * 60_000),
+  });
+  const data = (await r.json().catch(() => ({}))) as { error?: string };
+  if (!r.ok) throw new Error(data.error ?? `web-agent answered ${r.status}`);
+  return data;
+}
+
 async function codexFetch(sub: string, init: { method?: string; body?: unknown } = {}): Promise<unknown> {
   let r: globalThis.Response;
   try {
@@ -3096,6 +3323,28 @@ function booksTools(): LocalToolServer {
           };
         },
       },
+      ...(notebook
+        ? [
+            {
+              name: "research_pack",
+              description:
+                "Builds a chapter's research pack from the book's OpenNotebookLM sources: each claim with its supporting passage, where it is, and whether it's scripture, commentary, a source or the author's own application. The next draft of the chapter is written from it",
+              inputSchema: {
+                type: "object",
+                properties: { book: { type: "string", description: "title or id" }, chapter: { type: "number", description: "chapter number, from 1" } },
+                required: ["book", "chapter"],
+              },
+              readOnly: false,
+              annotations: { destructiveHint: false },
+              run: async (a: Record<string, unknown>) => {
+                const b = pick(a.book);
+                const pack = await makePack(b, Math.round(Number(a.chapter)) - 1);
+                const rows = pack.claims.map((c, i) => `${i + 1}. [${c.role}${c.supported === false ? ", not supported by its source" : ""}] ${c.text}${c.evidence[0] ? ` (${whereIs(c.evidence[0])})` : ""}`).join("\n");
+                return { text: `${pack.fallback ? "⚠️ The notebook's model didn't answer: these are excerpts only.\n\n" : ""}Research pack for chapter ${Number(a.chapter)} of "${b.title}": ${pack.claims.length} claims. Review them on the Books page (each opens its passage).\n\n${rows}` };
+              },
+            },
+          ]
+        : []),
     ],
   };
 }
@@ -3143,7 +3392,7 @@ app.post("/api/books/:id/cover/upscale", requireToken, async (req, res) => {
 // Reading is open like the rest of the API; changes need the token.
 const STUDIO_ROUTES: { method: string; path: RegExp }[] = [
   { method: "GET", path: /^\/(health|songs|jobs|outputs|media|import|pictures|shared|pictures\/thumb)$/ },
-  { method: "POST", path: /^\/(media|audiobook\/preview|songs\/import|pictures|pictures\/(import|text|svg|preview|composite|convert|finish|palette))$/ },
+  { method: "POST", path: /^\/(media|media\/import|audiobook\/preview|songs\/import|pictures|pictures\/(import|text|svg|preview|composite|convert|finish|palette))$/ },
   { method: "DELETE", path: /^\/(outputs|pictures)\/[A-Za-z0-9._/%-]+$/ },
   { method: "GET", path: /^\/(songs|jobs)\/[a-f0-9]{12}$/ },
   { method: "GET", path: /^\/files\/[A-Za-z0-9._/-]+$/ },
@@ -3759,6 +4008,140 @@ app.post("/api/voice/preview", requireToken, async (req, res) => {
   if ("error" in out) return res.status(502).json(out);
   res.setHeader("X-Voice", out.voice);
   sendBytes(req, res, out.wav, "audio/wav");
+});
+
+// --- Live talk ----------------------------------------------------------------------------
+// A spoken call with Jarvis (the 🎙 Live button): the page sends what it hears, the harness
+// answers sentence by sentence with Kokoro audio. See hq/live.ts.
+const live = new LiveSessions();
+const liveId = (v: unknown) => (typeof v === "string" && /^[A-Za-z0-9-]{8,64}$/.test(v) ? v : "");
+
+/** What Jarvis says before a call that changes something: "Shall I studio add vocals for All Blacks?" */
+function liveQuestion(server: string, tool: string, args: Record<string, unknown>): string {
+  const subject = ["song", "title", "book", "path", "picture", "job", "folder", "project", "kind", "theme"].map((k) => args[k]).find((v): v is string => typeof v === "string" && v.trim().length > 0);
+  return `Shall I ${server} ${tool.replace(/_/g, " ")}${subject ? ` for ${subject.slice(0, 60)}` : ""}?`;
+}
+
+function liveDeps(): LiveDeps {
+  const who = assets.brand().voice;
+  return {
+    route: async (text) => (await routeTask(roleJson("router"), "router", text)).agent,
+    chat: async (messages, signal, onToken) => (await gateway.stream("planner", messages, signal, onToken, (note) => hive.log("planner", "policy", note))).text,
+    tools: tools
+      ? async (request, confirm, status, signal) => {
+          const servers = await tools.list();
+          const available = toolsFor({ readOnly: false, routine: false }, servers);
+          const byName = new Map(available.map((t) => [`${t.server}.${t.name}`, t]));
+          return runToolAgent({
+            task: request,
+            tools: available,
+            call: async (server, tool, args) => {
+              const info = byName.get(`${server}.${tool}`);
+              // A tool that changes things asks out loud first, every time (as cards ask on the Inbox)
+              const ask = Boolean(info && !info.readOnly);
+              if (ask) {
+                if (!(await confirm(liveQuestion(server, tool, args)))) return { text: "Not done: the user said no. Don't try this call again; answer with what you have.", isError: true, ms: 0 };
+                hive.log("tools", "approved", `${server}.${tool} (said yes in Live talk) ${JSON.stringify(args).slice(0, 120)}`);
+              }
+              const out = await tools.call(server, tool, args, { approved: ask });
+              return out.media?.length ? { ...out, media: undefined, text: `${out.text}\n(A picture or clip was made; it isn't saved on a card in Live talk. Say what it shows.)` } : out;
+            },
+            chat: roleJson("tools"),
+            model: "tools",
+            maxSteps: TOOLS_MAX_STEPS,
+            signal,
+            log: (line, kind) => {
+              if (kind !== "action") return;
+              status(line);
+              hive.log("tools", "call", `(Live talk) ${line}`.slice(0, 160));
+            },
+          });
+        }
+      : null,
+    card: (request, agent) => {
+      const made = createTask({ prompt: request, targetAgent: agent, source: "voice" });
+      if (!made.task) throw new Error(typeof made.error === "string" ? made.error : "Couldn't put it on the board");
+      const task = made.task;
+      const done = new Promise<{ ok: boolean; text: string }>((resolve) => {
+        const until = Date.now() + 3 * 3600_000;
+        const timer = setInterval(() => {
+          const t = tasks.get(task.id);
+          if (!t || Date.now() > until) {
+            clearInterval(timer);
+            return resolve({ ok: false, text: "it disappeared from the board" });
+          }
+          if (!TERMINAL_STATUSES.includes(t.status)) return;
+          clearInterval(timer);
+          resolve(t.status === "complete" ? { ok: true, text: t.answer ?? "Done." } : { ok: false, text: t.error ?? t.status });
+        }, 3000);
+      });
+      return { id: task.id, title: task.title ?? request.slice(0, 60), done };
+    },
+    speak: async (text, signal) => {
+      if (!voice) throw new Error("No voice service is set up (VOICE_URL)");
+      const out = await voice.speak(text.slice(0, 600), who, 1, signal, true);
+      if ("error" in out) throw new Error(out.error);
+      return out.wav.toString("base64");
+    },
+  };
+}
+
+app.get("/api/live/status", async (_req, res) => {
+  const h = voice ? await voice.health() : null;
+  res.json({ ready: Boolean(h?.ready && h.whisper), voice: Boolean(voice), whisper: h?.whisper ?? null, error: !voice ? "No voice service is set up (VOICE_URL)" : !h ? "The voice service isn't answering" : !h.ready ? "The voice models are still loading" : !h.whisper ? "Whisper isn't loaded in the voice service" : h.error });
+});
+
+// What the page heard (a WAV of one utterance) as text
+app.post("/api/live/hear", requireToken, async (req, res) => {
+  if (!voice) return res.status(400).json({ error: "No voice service is set up (VOICE_URL)" });
+  const audio = typeof req.body?.audio === "string" ? Buffer.from(req.body.audio, "base64") : null;
+  if (!audio || audio.length < 1000) return res.json({ text: "" });
+  if (audio.length > 8 * 1024 * 1024) return res.status(413).json({ error: "That's too long for one turn" });
+  const out = await voice.transcribe(audio, "Jarvis, Mission Control, HQ, studio, lyrics, vocals, InstaDoodle, ToonBee, Codex", AbortSignal.timeout(60_000));
+  if ("error" in out) return res.status(502).json(out);
+  const text = out.text.trim();
+  res.json({ text: isNoise(text) ? "" : text });
+});
+
+// One spoken turn, streamed as JSON lines: say (sentence + WAV), status, confirm, card, done, error
+app.post("/api/live/turn", requireToken, async (req, res) => {
+  const id = liveId(req.body?.session);
+  const text = typeof req.body?.text === "string" ? req.body.text.trim().slice(0, 2000) : "";
+  if (!id || !text) return res.status(400).json({ error: "session and text are required" });
+  if (!voice) return res.status(400).json({ error: "No voice service is set up (VOICE_URL)" });
+  const session = live.get(id);
+  res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("X-Accel-Buffering", "no");
+  res.flushHeaders();
+  const send = (e: LiveEvent) => {
+    if (!res.writableEnded) res.write(`${JSON.stringify(e)}\n`);
+  };
+  send({ type: "heard", text });
+  hive.log("planner", "live", `heard: ${text.slice(0, 120)}`);
+  await liveTurn(liveDeps(), session, text, send);
+  res.end();
+});
+
+// The user started talking over Jarvis: stop the turn
+app.post("/api/live/cancel", requireToken, (req, res) => {
+  const id = liveId(req.body?.session);
+  if (id) live.get(id).cancel();
+  res.json({ ok: true });
+});
+
+// Cards that finished since the last look, with their spoken headline
+app.get("/api/live/news", requireToken, (req, res) => {
+  const id = liveId(req.query.session);
+  if (!id) return res.status(400).json({ error: "session is required" });
+  const s = live.get(id);
+  res.json({ news: s.news.splice(0), waiting: s.pending?.question ?? null });
+});
+
+app.post("/api/live/hangup", requireToken, (req, res) => {
+  const id = liveId(req.body?.session);
+  if (id) live.end(id);
+  res.json({ ok: true });
 });
 
 app.post("/api/tasks/:id/pdf", requireToken, async (req, res) => {
@@ -4512,7 +4895,143 @@ app.post("/api/telegram/send", requireToken, async (req, res) => {
   }
 });
 
+// --- Automations (see hq/automations.ts and README-HQ, Automations) -------------------------
+const automationsDone = new Done(path.join(DATA_DIR, "automations.json"));
+const vaultMounted = () => Boolean(OBSIDIAN_VAULT) && existsSync(path.join(OBSIDIAN_VAULT, "HQ"));
+const autoState = { lastVaultScan: 0, codexNext: null as number | null, codexRunning: false, studioSeen: new Set<string>() };
+
+const healthWatch = new HealthWatch({
+  ollama: async () => (await fetch(`${OLLAMA_BASE_URL}/api/ps`, { signal: AbortSignal.timeout(4000) })).ok,
+  ...(STUDIO_URL ? { comfyui: async () => Boolean(((await studioFetch("/health")) as { comfy?: boolean }).comfy) } : {}),
+  ...(voice ? { voice: async () => Boolean((await voice.health())?.ready) } : {}),
+  // Down, or answering with excerpts only (model_used: fallback): its model connection is broken
+  ...(notebook ? { notebook: notebookHealthy } : {}),
+});
+const SERVICE_NAMES: Record<string, string> = { notebook: "OpenNotebookLM (down, or its model isn't answering: excerpts only)", ollama: "Ollama (Jarvis's models)", comfyui: "ComfyUI (songs, vocals, pictures)", voice: "The voice service (Live talk, voiceovers)" };
+
+async function healthTick() {
+  for (const c of await healthWatch.run()) {
+    const text = c.up ? `${SERVICE_NAMES[c.name] ?? c.name} is back up.` : `${SERVICE_NAMES[c.name] ?? c.name} is down.${c.name === "comfyui" ? " Studio jobs that need it ask the PC to start it, and failed ones run again when it's back." : ""}`;
+    notices.add("health", `health:${c.name}`, text);
+    hive.log("planner", "health", text);
+    tellOwner(`${c.up ? "✅" : "⚠️"} ${text}`);
+  }
+  // Watch folders: what the studio took in from Downloads and the Music folder's HQ Inbox
+  if (!STUDIO_URL) return;
+  const h = (await studioFetch("/health").catch(() => null)) as { watch?: { kind: string; name: string; to?: string; error?: string; at: number }[] } | null;
+  const fresh = (h?.watch ?? []).filter((w) => !autoState.studioSeen.has(`${w.at}:${w.name}`));
+  fresh.forEach((w) => autoState.studioSeen.add(`${w.at}:${w.name}`));
+  const recent = fresh.filter((w) => Date.now() - w.at < 15 * 60_000);
+  const clips = recent.filter((w) => w.kind === "clip");
+  const songs = recent.filter((w) => w.kind === "song");
+  if (clips.length) notices.add("studio", `watch:clips:${clips[0].at}`, `${clips.length} new clip${clips.length > 1 ? "s" : ""} from Downloads ${clips.length > 1 ? "are" : "is"} in the media folder from-downloads: ${clips.map((c) => c.name).join(", ")}.`);
+  if (songs.length) notices.add("studio", `watch:songs:${songs[0].at}`, `Added to the studio from Music/HQ Inbox: ${songs.map((c) => c.name).join(", ")}.`);
+}
+
+/** Vault inbox: #hq/task notes become cards; Plays/Ideas notes become plays. */
+function vaultInboxTick() {
+  if (process.env.VAULT_INBOX === "off" || !vaultMounted()) return;
+  autoState.lastVaultScan = Date.now();
+  for (const n of taskNotes(OBSIDIAN_VAULT)) {
+    const key = `task:${n.path}`;
+    if (automationsDone.get(key) === n.hash) continue;
+    const made = createTask({ prompt: `${n.title}\n\n${n.body}`.slice(0, 20000), title: n.title.slice(0, 200), targetAgent: "auto", source: "api", context: { vaultNote: n.path } });
+    if (!made.task) {
+      hive.log("planner", "vault", `couldn't make a card from ${n.path}: ${JSON.stringify(made.error).slice(0, 160)}`);
+      continue;
+    }
+    automationsDone.set(key, n.hash);
+    notices.add("vault", `vault:${n.path}`, `New card from your vault note “${n.title}” (tagged #hq/task).`);
+    hive.log("planner", "vault", `card from ${n.path}`, made.task.id);
+  }
+  // Plays/Ideas → plays only with VAULT_PLAY_IDEAS=on (plays belong to Jarvis Studio on the S8)
+  for (const n of process.env.VAULT_PLAY_IDEAS === "on" ? playIdeas(OBSIDIAN_VAULT) : []) {
+    const key = `play:${n.path}`;
+    if (automationsDone.has(key)) continue;
+    const made = newBook({ kind: "play", playFormat: wantsScreenplay(n.body) ? "screen" : "stage", brief: n.body.slice(0, 6000), title: n.title });
+    if ("error" in made) continue;
+    books.save(made);
+    automationsDone.set(key, made.id);
+    notices.add("book", `book:${made.id}`, `New ${made.play?.format === "screen" ? "screenplay" : "play"} “${n.title}” from your vault's Plays/Ideas: the Writer is planning it (Books page).`);
+    hive.log("writer", "book", `play from ${n.path}`);
+  }
+  void pump();
+}
+
+/** Codex nightly: unchecked lines in HQ/Codex queue.md run one after another. */
+async function codexNightly() {
+  if (!CODEX_URL || !vaultMounted() || autoState.codexRunning) return;
+  const file = path.join(OBSIDIAN_VAULT, "HQ", "Codex queue.md");
+  if (!existsSync(file)) return;
+  const chores = codexChores(readFileSync(file, "utf8")).filter((c) => !automationsDone.has(`codex:${c.key}`));
+  if (!chores.length) return;
+  autoState.codexRunning = true;
+  const lines: string[] = [];
+  try {
+    for (const c of chores) {
+      type Job = { id: string; status: string; summary?: string; error?: string };
+      let job: Job;
+      try {
+        job = (await codexFetch("/jobs", { method: "POST", body: { project: c.project, task: c.task } })) as Job;
+      } catch (e) {
+        lines.push(`❌ ${c.project}: ${c.task.slice(0, 80)} (couldn't start: ${e instanceof Error ? e.message : e})`);
+        automationsDone.set(`codex:${c.key}`, "failed to start");
+        continue;
+      }
+      const until = Date.now() + 2 * 3600_000;
+      while (["queued", "running"].includes(job.status) && Date.now() < until) {
+        await new Promise((r) => setTimeout(r, 15_000));
+        job = (await codexFetch(`/jobs/${job.id}`).catch(() => job)) as Job;
+      }
+      automationsDone.set(`codex:${c.key}`, `${job.status} ${job.id}`);
+      lines.push(`${job.status === "done" ? "✅" : "❌"} ${c.project}: ${c.task.slice(0, 80)} (job ${job.id}, ${job.status})`);
+    }
+  } finally {
+    autoState.codexRunning = false;
+  }
+  const text = `Codex nightly ran ${lines.length} job${lines.length > 1 ? "s" : ""}:\n${lines.join("\n")}\nDetails: ask Jarvis for codex.job_status, or see the Codex page. Tick the lines in HQ/Codex queue.md when you're happy.`;
+  notices.add("codex", `codex:nightly:${Date.now()}`, text);
+  tellOwner(`🌙 ${text}`);
+}
+
+function scheduleCodexNightly() {
+  const at = process.env.CODEX_NIGHTLY ? nextAt(process.env.CODEX_NIGHTLY) : null;
+  autoState.codexNext = at;
+  if (!at) return;
+  setTimeout(
+    () => {
+      void codexNightly().finally(scheduleCodexNightly);
+    },
+    Math.min(at - Date.now(), 2 ** 31 - 1),
+  );
+}
+
+function startAutomations() {
+  setTimeout(() => void healthTick().catch(() => {}), 20_000);
+  setInterval(() => void healthTick().catch(() => {}), 3 * 60_000);
+  setTimeout(vaultInboxTick, 30_000);
+  setInterval(() => {
+    try {
+      vaultInboxTick();
+    } catch (e) {
+      hive.log("planner", "error", `vault inbox: ${e instanceof Error ? e.message : e}`);
+    }
+  }, 5 * 60_000);
+  scheduleCodexNightly();
+}
+
+app.get("/api/automations", (_req, res) => {
+  res.json({
+    health: healthWatch.status(),
+    vaultInbox: { on: process.env.VAULT_INBOX !== "off" && vaultMounted(), playIdeas: process.env.VAULT_PLAY_IDEAS === "on", lastScan: autoState.lastVaultScan || null },
+    telegramAlerts: process.env.HQ_TELEGRAM_ALERTS === "on",
+    codexNightly: { at: process.env.CODEX_NIGHTLY || null, next: autoState.codexNext, running: autoState.codexRunning, on: Boolean(CODEX_URL && process.env.CODEX_NIGHTLY) },
+    booksInVault: bookVault.enabled(),
+  });
+});
+
 async function start() {
+  startAutomations();
   if (brainEnabled()) {
     brain = await startBrain({
       dataDir: DATA_DIR,

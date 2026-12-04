@@ -8,7 +8,7 @@ Windows (COMFY_URL); everything else runs here on the CPU.
   POST /songs {title, filename, data} add audio (base64); it's split into stems straight away
   DELETE /songs/<id>
   GET  /import?q=words                files in the shared music folder (MUSIC_DIR) that match
-  POST /songs/import {path, title?, split?}   add one of them by its path on the PC
+  POST /songs/import {path, title?, split?}  (split: false unless asked)   add one of them by its path on the PC
   GET  /pictures                      pictures you added and the picture tools' results
   GET  /shared?q=&kind=pictures|audio  files in every shared folder (Music, Pictures, Downloads)
   POST /pictures {filename, data}     add a picture (base64); POST /pictures/import {path}
@@ -17,6 +17,8 @@ Windows (COMFY_URL); everything else runs here on the CPU.
   POST /jobs {type, ...}              split | song | vocals | practice | karaoke | sheet | daw | upscale | edit | audiobook
   POST /audiobook/preview {book | text, title?, author?, speed?}   the chapters a book would be read in
   GET  /jobs, /jobs/<id>; POST /jobs/<id>/cancel
+  GET  /shared?kind=video|clips&q=&recent=<hours>   clips in the shared PC folders, newest first with recent
+  POST /media/import {path, folder}   copy a clip or photo from a shared folder into a media folder
   POST /jobs/<id>/retry {prompt?, lyrics?, ...}  run a failed or cancelled job again with the same
                                       settings (and the prompt, lyrics or other settings you change)
   GET  /outputs                       finished work, newest first
@@ -93,6 +95,9 @@ def health() -> dict:
         "sharedFolders": [r[0] for r in imports.roots()],
         # 4x upscaling needs an upscale model in ComfyUI
         "upscaleModels": comfy.options("UpscaleModelLoader", "model_name") if up else [],
+        # Watch folders: what was taken in lately (the harness turns these into notices)
+        "watch": (worker.watcher.state.get("recent", [])[-10:] if worker.watcher else []),
+        "waitingForComfy": sum(1 for j in jobs.items if j.get("waitingFor") == "comfy"),
     }
     health_cache.update(at=time.time(), value=value)
     return value
@@ -159,10 +164,15 @@ class Handler(BaseHTTPRequestHandler):
                 from urllib.parse import parse_qs, urlparse
 
                 qs = parse_qs(urlparse(self.path).query)
-                exts = imports.IMAGES if qs.get("kind", ["pictures"])[0] == "pictures" else imports.AUDIO
+                kind = qs.get("kind", ["pictures"])[0]
+                exts = {"pictures": imports.IMAGES, "video": imports.VIDEOS, "clips": imports.VIDEOS | imports.IMAGES}.get(kind, imports.AUDIO)
                 if not imports.roots():
                     return self.send(200, {"files": [], "error": "No folder is shared with the studio: set MUSIC_DIR, PICTURES_DIR or DOWNLOADS_DIR in mission-control/.env"})
-                return self.send(200, {"files": imports.find_any(qs.get("q", [""])[0][:200], exts), "folders": [r[0] for r in imports.roots()]})
+                try:
+                    recent = max(0.0, min(24 * 90, float(qs.get("recent", ["0"])[0] or 0)))
+                except ValueError:
+                    recent = 0.0
+                return self.send(200, {"files": imports.find_any(qs.get("q", [""])[0][:200], exts, recent), "folders": [r[0] for r in imports.roots()]})
             if p == ["import"]:
                 from urllib.parse import parse_qs, urlparse
 
@@ -242,7 +252,7 @@ class Handler(BaseHTTPRequestHandler):
                 if len(raw) > MAX_UPLOAD:  # songs; media has its own limit
                     return self.send(413, {"error": f"Files can be at most {MAX_UPLOAD // 1024 // 1024} MB"})
                 meta = save_upload(library, str(body.get("title") or ""), raw, str(body.get("filename") or "upload"))
-                if body.get("split", True):
+                if body.get("split", False):
                     jobs.add("split", {"song": meta["id"]}, f"Split: {meta['title']}")
                     worker.wake.set()
                 return self.send(201, meta)
@@ -251,7 +261,7 @@ class Handler(BaseHTTPRequestHandler):
                 if src.stat().st_size > MAX_UPLOAD:
                     return self.send(413, {"error": f"Files can be at most {MAX_UPLOAD // 1024 // 1024} MB"})
                 meta = save_upload(library, str(body.get("title") or "") or src.stem, src.read_bytes(), src.name)
-                if body.get("split", True):
+                if body.get("split", False):
                     jobs.add("split", {"song": meta["id"]}, f"Split: {meta['title']}")
                     worker.wake.set()
                 return self.send(201, {**meta, "importedFrom": src.name if src.parent == imports.IMPORT_DIR else str(src).split("/", 2)[-1]})
@@ -272,6 +282,9 @@ class Handler(BaseHTTPRequestHandler):
                 job = jobs.add(kind, params, job_title(kind, params, library))
                 worker.wake.set()
                 return self.send(201, job)
+            if p == ["media", "import"]:
+                src = imports.resolve_any(str(body.get("path") or ""), imports.VIDEOS | imports.IMAGES, str(body.get("folder_from") or ""))
+                return self.send(201, videojobs.import_media(src, str(body.get("folder") or ""), DATA))
             if p == ["media"]:
                 try:
                     return self.send(201, videojobs.save_media(str(body.get("folder") or ""), str(body.get("filename") or ""), str(body.get("data") or ""), DATA))
@@ -363,7 +376,7 @@ class Handler(BaseHTTPRequestHandler):
 ALLOWED = {
     "split": {"song"},
     "song": {"prompt", "title", "lyrics", "seconds", "bpm", "key", "timesig", "language", "seed", "split"},
-    "vocals": {"song", "lyrics", "prompt", "strength", "language", "seed", "title", "vocal_level", "split"},
+    "vocals": {"song", "lyrics", "prompt", "strength", "language", "seed", "title", "vocal_level", "split", "over_original", "then_videos"},
     "practice": {"song", "gains", "speed", "semitones", "start", "end"},
     "karaoke": {"song", "semitones", "lyrics", "keep_backing_vocals"},
     "sheet": {"song", "parts"},

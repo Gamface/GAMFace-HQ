@@ -86,7 +86,9 @@ async function pump() {
   job.startedAt = Date.now();
   save();
   const last = path.join(HOME, `last-${job.id}.txt`);
-  const args = ["exec", "--skip-git-repo-check", "-s", SANDBOX, "-C", job.dir, "--json", "-o", last, ...(job.model ? ["-m", job.model] : []), "--", job.task];
+  // Research jobs: read-only, with live web search, in an empty folder of their own (no project)
+  const research = job.kind === "research";
+  const args = ["exec", "--skip-git-repo-check", "-s", research ? "read-only" : SANDBOX, ...(research ? ["--search"] : []), "-C", job.dir, "--json", "-o", last, ...(job.model ? ["-m", job.model] : []), "--", job.task];
   await new Promise((resolve) => {
     const child = spawn(CODEX, args, { env: { ...process.env, CODEX_HOME: HOME }, stdio: ["ignore", "pipe", "pipe"] });
     job.child = child;
@@ -124,7 +126,7 @@ async function pump() {
   } catch {
     job.result = job.result ?? "";
   }
-  job.changed = await changedFiles(job.dir);
+  job.changed = research ? [] : await changedFiles(job.dir);
   job.status = job.status === "cancelled" ? "cancelled" : job.code === 0 ? "done" : "failed";
   if (job.status === "failed" && !job.error) job.error = job.log.filter((l) => /error|fail|stderr/i.test(l)).slice(-3).join(" | ").slice(0, 600) || `Codex exited with ${job.code}`;
   job.finishedAt = Date.now();
@@ -161,6 +163,31 @@ const server = createServer(async (req, res) => {
       j.child?.kill("SIGTERM");
       save();
       return send(res, 200, { ok: true });
+    }
+    // Web research on the ChatGPT subscription (HQ's web.research falls back to this)
+    if (req.method === "POST" && url.pathname === "/research") {
+      let raw = "";
+      for await (const c of req) {
+        raw += c;
+        if (raw.length > 50_000) return send(res, 413, { error: "Too large" });
+      }
+      const body = JSON.parse(raw || "{}");
+      const question = String(body.question ?? "").trim().slice(0, 4000);
+      if (question.length < 10) return send(res, 400, { error: "Ask a research question" });
+      if (!(await loggedIn()).ok) return send(res, 409, { error: "Codex isn't signed in yet: run  docker compose exec -it codex codex login --device-auth  and sign in with your ChatGPT account" });
+      const id = randomBytes(6).toString("hex");
+      const dir = path.join(HOME, "research", id);
+      mkdirSync(dir, { recursive: true });
+      const shape = String(body.format ?? "").trim().slice(0, 1000);
+      const task =
+        `Research this on the live web (use web search, several sources) and answer: ${question}\n\n` +
+        (shape ? `Answer in this shape: ${shape}\n` : "Answer with a short summary, then the details as a Markdown table or list.\n") +
+        "Give the source URL for every fact. Say plainly when something couldn't be found or sources disagree. Don't create or change any files.";
+      const job = { id, kind: "research", task, project: "research", dir, status: "queued", log: [], createdAt: Date.now() };
+      jobs.unshift(job);
+      save();
+      void pump();
+      return send(res, 201, view(job));
     }
     if (req.method === "POST" && url.pathname === "/jobs") {
       let raw = "";
