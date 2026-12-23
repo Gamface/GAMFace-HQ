@@ -24,6 +24,17 @@ export function wantsVideo(text: string): boolean {
   return true;
 }
 
+/** Whether a request is for a story or cartoon with characters: the studio's explainer makes those
+ * (the same drawn people in every scene), not Remotion's motion graphics. */
+export function wantsCharacterVideo(text: string): boolean {
+  if (/\bremotion\b/i.test(text)) return false;
+  if (/\b(find|search|watch|summari[sz]e|transcribe|download|look up)\b[^.?!]{0,40}\b(videos?|cartoons?|movies?|films?)\b/i.test(text)) return false;
+  if (!/\b(make|create|render|produce|generate|animate|turn\b[^.?!]{0,60}\binto)\b/i.test(text)) return false;
+  if (/\b(animated|cartoon) (story|stories|movie|film|episode|video)\b/i.test(text)) return true;
+  if (!/\b(videos?|animations?|cartoons?|movies?|films?|episodes?|explainers?)\b/i.test(text)) return false;
+  return /\b((?<!\d\s)characters(?! (per|long|or)\b)|(a|the|my|our|same|recurring|main|consistent|cartoon|named) characters?|character (video|animation|story)|story ?book|fairy ?tale|bedtime story)\b/i.test(text) || /\b(video|animation) (story|of (a|the|my|this) (short )?story)\b|\bstory (video|animation)\b/i.test(text);
+}
+
 export interface VideoOptions {
   pictures?: number;
   /** Write a ```narration block: Kokoro speaks it and the video gets its length */

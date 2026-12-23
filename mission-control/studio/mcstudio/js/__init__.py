@@ -1,5 +1,5 @@
 """Jarvis Studio's video studio (from Gamface/ods-Jarvis, extensions/services/jarvis-studio,
-commit afca719), running in Mission Control's studio container on GAMFace16.
+commit afca719; recurring characters from 921d0f1), running in Mission Control's studio container on GAMFace16.
 
 video/ is Jarvis Studio's code with small changes (marked "HQ:"). The modules next to it stand
 in for what it used on gamface-S8:

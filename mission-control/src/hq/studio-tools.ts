@@ -205,6 +205,7 @@ export function studioTools(opts: {
     notes:
       "To put lyrics on a track the user names (a file path like C:\\Users\\...\\Song.mp3, or a title): studio.list_songs to see if it's already in the studio; if not, studio.find_music then studio.import_song with the path; then studio.add_vocals with that song " +
       "(it writes lyrics from the theme when you don't pass any). Songs and vocals take a few minutes on the graphics card: the tools start the job and the result appears on the Studio page; studio.job_status checks on it, and studio.retry_job runs a failed one again with the same prompt and lyrics. " +
+      "For a story, cartoon or video with characters: write the script yourself, then studio.make_character_video. Say plainly that the characters keep one pose. " +
       "You can write lyrics yourself with studio.write_lyrics. Never say you can't write lyrics or reach the file: use these tools. " +
       "PICTURES: name a picture by its studio path (pictures/... or outputs/...), a picture's file name on this card, or a path on the PC. Picture tools never change the original: each makes a new file. " +
       "To fix part of a picture: studio.preview_picture with a question (Jarvis Vision looks at the grid and answers, e.g. with the pixel box around a thing), then studio.edit_picture with boxes in those pixels. " +
@@ -337,6 +338,36 @@ export function studioTools(opts: {
             language: str(a.language, 8) || "en",
           });
           return { text: `Started "${job.title}" (job ${job.id}); it appears on the Studio page in a few minutes.${lyrics ? `\n\nLyrics:\n${lyrics}` : " (instrumental)"}` };
+        },
+      },
+      {
+        name: "make_character_video",
+        description: "Makes a narrated story or cartoon video with the same characters in every scene (each drawn once and placed in the scenes; they keep one pose). Takes several minutes on the graphics card.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            title: { type: "string" },
+            characters: {
+              type: "array",
+              description: "1 to 8 characters",
+              items: { type: "object", properties: { name: { type: "string" }, look: { type: "string", description: "age, build, face, hair, clothes and shoes in one sentence" } }, required: ["name", "look"] },
+            },
+            script: {
+              type: "string",
+              description: "what the narrator says, one paragraph per scene with a blank line between. Start each paragraph with who is in it (up to 3 names) and where, in square brackets: [Bea, Max | a sunny garden]. That line isn't spoken; use [none | the place] for a scene with nobody in it.",
+            },
+            style: { type: "string", enum: ["3d cartoon", "anime", "watercolor storybook", "comic", "claymation", "cinematic", "flat", "pencil sketch"], description: "default 3d cartoon" },
+            aspect: { type: "string", enum: ["16:9", "9:16", "1:1"], description: "9:16 for TikTok, Reels and Shorts" },
+          },
+          required: ["title", "characters", "script"],
+        },
+        readOnly: false,
+        annotations: { destructiveHint: false },
+        run: async (a) => {
+          const characters = (Array.isArray(a.characters) ? a.characters : []).map((c) => ({ name: str((c as { name?: unknown })?.name, 40), look: str((c as { look?: unknown })?.look, 400) }));
+          if (!characters.length || characters.some((c) => !c.name || !c.look)) return { text: "Give each character a name and a look", isError: true };
+          const job = await startJob({ type: "explainer", title: str(a.title, 80), script: str(a.script, 20_000), characters, style: str(a.style, 40) || "3d cartoon", aspect: str(a.aspect, 5) || "16:9", voice: "af_heart" });
+          return { text: `Started "${job.title}" (job ${job.id}) with ${characters.map((c) => c.name).join(", ")}. Each new picture takes a minute or two; the video lands on the Studio page when it's done. The characters keep one pose: they don't walk or move their lips.` };
         },
       },
       {

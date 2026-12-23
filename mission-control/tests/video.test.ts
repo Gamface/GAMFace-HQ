@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { Files } from "../src/hq/pdf";
-import { VideoClient, extractScene, videoInstructions, wantsVideo } from "../src/hq/video";
+import { VideoClient, extractScene, videoInstructions, wantsCharacterVideo, wantsVideo } from "../src/hq/video";
 
 const scene = (head = "// video: width=1080 height=1920 fps=24 seconds=8") =>
   "```tsx\n" + head + "\nimport React from 'react';\nimport { AbsoluteFill, useCurrentFrame } from 'remotion';\nexport const Video: React.FC = () => <AbsoluteFill>{useCurrentFrame()}</AbsoluteFill>;\n```";
@@ -17,6 +17,13 @@ test("video requests are recognised; finding or watching one is not making one",
     assert.equal(wantsVideo(t), true, t);
   for (const t of ["find a video about sourdough", "summarize this YouTube video", "what's the best video editor?", "make a PDF report", "watch the intro video and tell me what it says"])
     assert.equal(wantsVideo(t), false, t);
+});
+
+test("stories with characters are told apart from motion graphics", () => {
+  for (const t of ["Make a cartoon video about a bee called Bea", "create an animated story about two friends", "Make a video with the same characters in every scene", "Turn this script into a character video", "make a story video about a man who loses his job", "animate a fairy tale movie for kids"])
+    assert.equal(wantsCharacterVideo(t), true, t);
+  for (const t of ["Make a 20-second intro video for my channel", "create an animated logo for GAMFace", "Turn these notes into an explainer video", "use remotion to make a cartoon video", "find a cartoon video about bees", "make a video for my Instagram story", "write a story about a bee", "make a promo video, max 40 characters per line"])
+    assert.equal(wantsCharacterVideo(t), false, t);
 });
 
 test("the scene's size, speed and length come from its first line, within limits", () => {

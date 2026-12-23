@@ -16,6 +16,15 @@ interface MediaFolder {
   files: { name: string; path: string; bytes: number }[];
 }
 
+interface Character {
+  name: string;
+  look: string;
+  /** An uploaded picture to use instead of drawing one */
+  image: string;
+  /** Another number draws the same look differently */
+  seed: string;
+}
+
 type Flow = "themed_video" | "music_video" | "shorts" | "beat_edit" | "narrated" | "explainer" | "captions" | "performance";
 
 const FLOWS: { key: Flow; label: string; what: string }[] = [
@@ -24,7 +33,7 @@ const FLOWS: { key: Flow; label: string; what: string }[] = [
   { key: "shorts", label: "Shorts", what: "9:16, 1:1 and 16:9 clips of a song (its loudest part) or of your video, with captions and -14 LUFS audio. Never posts." },
   { key: "beat_edit", label: "Beat-cut edit", what: "A folder of your clips and photos cut every 2, 4 or 8 beats of a song, plus an .otio timeline for Kdenlive." },
   { key: "narrated", label: "Narrated video", what: "Kokoro reads your script, one slide or photo per paragraph, captions from the script, music ducked under the voice." },
-  { key: "explainer", label: "Explainer", what: "Any length, scene by scene: a picture per scene from ComfyUI on the graphics card, chapter cards, animated captions, YouTube chapters." },
+  { key: "explainer", label: "Explainer", what: "Any length, scene by scene: a picture per scene from ComfyUI on the graphics card, chapter cards, animated captions, YouTube chapters. Add characters to keep the same people in every scene." },
   { key: "captions", label: "Captions", what: "Whisper subtitles (.srt) for any video, optionally burned into the picture." },
   { key: "performance", label: "Performance", what: "Your recorded take (from OBS or a phone) lined up with the studio backing, mixed, with lyrics." },
 ];
@@ -55,6 +64,8 @@ export default function VideoStudio({ songs, onJob, comfy, voice, stockKeys }: {
   const hasStock = Boolean(stockKeys?.pexels || stockKeys?.pixabay);
   const [media, setMedia] = useState<MediaFolder[]>([]);
   const [f, setF] = useState<Record<string, unknown>>({ aspect: "16:9", style: "stems", lyrics: true, pace: "medium", platforms: ["shorts", "square"], length: 30, caption: "auto", voice: "af_heart", burn: true, capstyle: "bottom", exstyle: "cinematic", sources: ["stock"], count: 16, share: 60 });
+  const [cast, setCast] = useState<Character[]>([]);
+  const setChar = (i: number, change: Partial<Character>) => setCast((all) => all.map((c, k) => (k === i ? { ...c, ...change } : c)));
   const [folder, setFolder] = useState("my-clips");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -106,7 +117,7 @@ export default function VideoStudio({ songs, onJob, comfy, voice, stockKeys }: {
       case "narrated":
         return { type: flow, script: s("script"), title: s("title") || "Narrated video", media: s("mediaFolder") || undefined, voice: s("voice"), music: s("song") || undefined, aspect: s("aspect"), voice_speed: num("speed") ?? 1 };
       case "explainer":
-        return { type: flow, title: s("title"), script: s("script"), aspect: s("aspect"), voice: s("voice"), music: s("song") || undefined, style: s("exstyle"), voice_speed: num("speed") ?? 1 };
+        return { type: flow, title: s("title"), script: s("script"), aspect: s("aspect"), voice: s("voice"), music: s("song") || undefined, style: s("exstyle"), voice_speed: num("speed") ?? 1, characters: cast.map((c) => ({ name: c.name.trim(), look: c.look.trim() || undefined, image: c.image || undefined, seed: c.seed.trim() ? Number(c.seed) : undefined })) };
       case "captions":
         return { type: flow, video: s("source"), style: s("capstyle"), burn: Boolean(f.burn) };
       case "performance":
@@ -180,7 +191,7 @@ export default function VideoStudio({ songs, onJob, comfy, voice, stockKeys }: {
   const ok =
     flow === "themed_video"
       ? Boolean(f.song) && srcs.length > 0 && (!srcs.includes("media") || Boolean(f.mediaFolder)) && (srcs.some((x) => x !== "stock") || hasStock)
-      : flow === "music_video" ? Boolean(f.song) : flow === "shorts" ? Boolean(f.source || f.song) : flow === "beat_edit" ? Boolean(f.song && f.mediaFolder) : flow === "narrated" ? s("script").trim().length >= 10 : flow === "explainer" ? Boolean(s("title").trim() && s("script").trim().length >= 20) : flow === "captions" ? Boolean(f.source) : Boolean(f.source && f.song);
+      : flow === "music_video" ? Boolean(f.song) : flow === "shorts" ? Boolean(f.source || f.song) : flow === "beat_edit" ? Boolean(f.song && f.mediaFolder) : flow === "narrated" ? s("script").trim().length >= 10 : flow === "explainer" ? Boolean(s("title").trim() && s("script").trim().length >= 20) && cast.every((c) => c.name.trim() && (c.look.trim() || c.image)) : flow === "captions" ? Boolean(f.source) : Boolean(f.source && f.song);
   const needsVoice = flow === "narrated" || flow === "explainer" || flow === "captions";
 
   return (
@@ -347,6 +358,41 @@ export default function VideoStudio({ songs, onJob, comfy, voice, stockKeys }: {
                 ))}
               </select>
             </Field>
+            {flow === "explainer" && (
+              <div className="sm:col-span-2 space-y-2">
+                <div className="text-xs text-slate-400">Characters (optional): each is drawn once, and that same picture is placed in every scene they're in. They keep one pose.</div>
+                {cast.map((c, i) => (
+                  <div key={i} className="rounded border border-slate-800 p-2 grid sm:grid-cols-[10rem_1fr] gap-2">
+                    <input value={c.name} maxLength={40} onChange={(e) => setChar(i, { name: e.target.value })} className={input} placeholder="Name" aria-label={`Character ${i + 1} name`} />
+                    <input value={c.look} maxLength={400} onChange={(e) => setChar(i, { look: e.target.value })} className={input} disabled={Boolean(c.image)} placeholder={c.image ? "Using the picture" : "What they look like: age, build, hair, clothes, shoes"} aria-label={`Character ${i + 1} look`} />
+                    <input value={c.seed} onChange={(e) => setChar(i, { seed: e.target.value.replace(/\D/g, "").slice(0, 9) })} className={input} disabled={Boolean(c.image)} inputMode="numeric" placeholder="Drawing number" title="Another number draws the same look differently" aria-label={`Character ${i + 1} drawing number`} />
+                    <div className="flex gap-2">
+                      <select value={c.image} onChange={(e) => setChar(i, { image: e.target.value })} className={input} aria-label={`Character ${i + 1} picture`}>
+                        <option value="">Draw them from the description</option>
+                        {media.flatMap((m) => m.files.filter((x) => /\.(png|jpe?g|webp)$/i.test(x.name)).map((x) => (
+                          <option key={x.path} value={x.path}>
+                            {m.folder}/{x.name}
+                          </option>
+                        )))}
+                      </select>
+                      <button type="button" onClick={() => setCast((all) => all.filter((_, k) => k !== i))} className={quiet}>
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                {cast.length < 8 && (
+                  <button type="button" onClick={() => setCast((all) => [...all, { name: "", look: "", image: "", seed: "" }])} className={quiet}>
+                    Add a character
+                  </button>
+                )}
+                {cast.length > 0 && (
+                  <p className="text-[11px] text-slate-500">
+                    Start a paragraph with <code>[{cast[0].name.trim() || "Name"} | a dim bar at night]</code> to say who is in it (up to 3) and where. That line isn't spoken. Without it, the characters the paragraph names are shown, and the place stays the same as before. Your own pictures need a plain or see-through background.
+                  </p>
+                )}
+              </div>
+            )}
             <div className="sm:col-span-2">
               <Field label={flow === "explainer" ? "Script: one paragraph per scene; lines starting with # are chapters" : "Script: one paragraph per slide"}>
                 <textarea value={s("script")} onChange={(e) => set("script", e.target.value)} rows={8} className={`${input} font-mono text-xs`} />

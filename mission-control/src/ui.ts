@@ -36,6 +36,7 @@ import { RUNNING_STATUSES, Task, TaskStore, pickNext, waitingOn } from "./hq/tas
 import {
   AGENT_KEYS,
   delegationRules,
+  canMakeCharacterVideos,
   setToolsSummary,
   NOTE_RULES,
   TEAM,
@@ -72,7 +73,7 @@ import { PROFILE_NAME, Profiles } from "./hq/profiles";
 import { BrowserControl } from "./hq/takeover";
 import { HistoryIndex, SKILL_DRAFT_SYSTEM, Skills, skillDraftPrompt } from "./hq/skills";
 import type { Skill } from "./hq/skills";
-import { VIDEO_MAX_SECONDS, VideoClient, extractScene, videoInstructions, wantsVertical, wantsVideo } from "./hq/video";
+import { VIDEO_MAX_SECONDS, VideoClient, extractScene, videoInstructions, wantsCharacterVideo, wantsVertical, wantsVideo } from "./hq/video";
 import type { SceneSpec } from "./hq/video";
 import { ToolsClient, isDestructive, refuseFromHost, toolsFor, type LocalToolServer, type ToolMedia } from "./hq/tools";
 import { KNOWN_VOICES, VoiceClient, extractNarration, sceneVoice, wantsCaptions, wantsOwnAudio, wantsVoice } from "./hq/voice";
@@ -1168,7 +1169,9 @@ async function runTask(task: Task) {
     // "Make a video…": the Coder writes a Remotion scene and the video service renders it
     // A reply to a card whose last answer was a scene ("make the title bigger") renders again
     const lastAnswer = followUp ? [...(task.thread ?? [])].reverse().find((t) => t.role === "agent")?.text : undefined;
-    let makeVideo = (wantsVideo(ask) || Boolean(lastAnswer && extractScene(lastAnswer))) && task.source !== "eval";
+    // A story with characters is the studio's job (the Tools agent), unless the Coder was picked
+    const studioVideo = (text: string) => task.requestedAgent !== "coder" && wantsCharacterVideo(text) && canMakeCharacterVideos();
+    let makeVideo = ((wantsVideo(ask) && !studioVideo(ask)) || Boolean(lastAnswer && extractScene(lastAnswer))) && task.source !== "eval";
     // A plan-first run only writes the plan: no video, PDF, file edits or handoffs yet
     const planning = planMode(task);
     if (planning) {
@@ -1233,7 +1236,7 @@ async function runTask(task: Task) {
         while (spokenRequests.size > 200) spokenRequests.delete(spokenRequests.keys().next().value!);
         if (!task.reply && (!task.title || task.title === task.prompt.slice(0, 80) || isStandIn(task.title))) task.title = transcript.slice(0, 80);
         makePdf ||= wantsPdf(transcript);
-        makeVideo ||= wantsVideo(transcript) && task.source !== "eval";
+        makeVideo ||= wantsVideo(transcript) && !studioVideo(transcript) && task.source !== "eval";
         store.save(task);
       }
       transcriptBlock = privateBlock(

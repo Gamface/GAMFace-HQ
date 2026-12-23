@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { cleanLyrics, lyricShape, pickSong, studioTools, writeLyrics, type StudioSong } from "../src/hq/studio-tools";
 import { ToolsClient, toolsFor } from "../src/hq/tools";
-import { setToolsSummary, toolsAvailable } from "../src/hq/team";
+import { routeTask, setToolsSummary, toolsAvailable } from "../src/hq/team";
 
 const SONGS: StudioSong[] = [
   { id: "aaaaaaaaaaaa", title: "GAMFACE-ALL BLACKS-INSTRU", status: "ready", duration: 150, bpm: 140, key: "F minor" },
@@ -23,6 +23,29 @@ test("lyrics come back in ACE-Step's format", () => {
   assert.equal(cleanLyrics("```\n**[Verse]**\n line one \n(Chorus)\nhook\n\n\n\nend\n```"), "[Verse]\nline one\n[Chorus]\nhook\n\nend");
   assert.match(lyricShape(60), /^\[Verse\].*\[Chorus\]/);
   assert.match(lyricShape(200), /\[Bridge\]/);
+});
+
+test("a story with characters goes to the studio's character video tool, when it's there", async () => {
+  const ask = "Make a cartoon video about a bee called Bea";
+  const never = (async () => { throw new Error("no model needed"); }) as never;
+  try {
+    setToolsSummary("studio: make_character_video", ["studio.make_character_video"]);
+    assert.equal((await routeTask(never, "m", ask)).agent, "tools");
+    setToolsSummary(null);
+    assert.notEqual((await routeTask(never, "m", ask)).agent, "tools");
+  } finally {
+    setToolsSummary(null);
+  }
+  const jobs: Record<string, unknown>[] = [];
+  const studio = async (_p: string, init: { body?: unknown } = {}) => (jobs.push(init.body as Record<string, unknown>), { id: "dddddddddddd", title: "Explainer: Bea" });
+  const client = new ToolsClient("", [studioTools({ studio, chat: never })]);
+  await client.list();
+  const args = { title: "Bea", characters: [{ name: "Bea", look: "a round bee" }], script: "[Bea | a garden]\nBea woke up early." };
+  await assert.rejects(client.call("studio", "make_character_video", args), /needs your approval/);
+  const out = await client.call("studio", "make_character_video", args, { approved: true });
+  assert.match(out.text, /Started "Explainer: Bea".*one pose/s);
+  assert.deepEqual([jobs[0].type, jobs[0].style, jobs[0].characters], ["explainer", "3d cartoon", args.characters]);
+  assert.equal((await client.call("studio", "make_character_video", { ...args, characters: [] }, { approved: true })).isError, true);
 });
 
 test("the lyric writer is briefed with the song's length, tempo and key", async () => {

@@ -299,9 +299,26 @@ Songs come from the music library; upload clips, photos and recordings into **me
 | **Shorts** | 9:16, 1:1 and 16:9 clips of a song (its loudest part) or of your video, with captions and -14 LUFS audio. Never posts anywhere |
 | **Beat-cut edit** | A media folder cut every 2, 4 or 8 beats of a song, plus an `.otio` timeline for Kdenlive |
 | **Narrated video** | Kokoro reads your script, one slide or photo per paragraph, captions from the script, music ducked under the voice |
-| **Explainer** | Any length, scene by scene: a picture per scene from ComfyUI on the graphics card (Z-Image Turbo), 12 looks (cinematic, documentary, 3D cartoon, anime, watercolor storybook, comic, claymation, pencil sketch, flat, retro VHS, whiteboard, social), chapter cards, animated captions, `chapters.txt` for YouTube. Each scene's pieces are kept, so a changed scene is the only one made again |
+| **Explainer** | Any length, scene by scene: a picture per scene from ComfyUI on the graphics card (Z-Image Turbo), 12 looks (cinematic, documentary, 3D cartoon, anime, watercolor storybook, comic, claymation, pencil sketch, flat, retro VHS, whiteboard, social), chapter cards, animated captions, `chapters.txt` for YouTube. Each scene's pieces are kept, so a changed scene is the only one made again. **Characters** (optional) stay the same in every scene, see below |
 | **Captions** | Whisper subtitles (`.srt`) for any video, optionally burned in |
 | **Performance** | Your take (recorded in OBS or on a phone) lined up with the studio backing by cross-correlation, mixed, with lyrics |
+
+**Characters in an explainer.** Add up to 8 on the form: a name and a look (or your own picture on
+a plain or see-through background, from a media folder). Each is drawn once, cut out, and that
+same picture is placed in every scene they're in, so they look identical throughout. They keep
+one pose: no walking, no lip-sync. Say who is in a paragraph and where on a line that isn't spoken:
+
+```
+[Marcus, Damien | a dim neighbourhood bar at night]
+Then a stranger placed twenty dollars beside his empty glass.
+```
+
+Up to 3 per scene, left to right. `[none | the place]` shows nobody. Without a line, the characters
+the paragraph names are shown and the place stays the same. A drawing that can't be cut out is
+drawn again twice; a different **drawing number** gives another version of the same look. The
+cut-outs are saved in the project's `characters/` folder. In chat, "make a cartoon video about…"
+goes to the Tools agent (`studio.make_character_video`, asks first) instead of Remotion. The code
+is ods-Jarvis's (commit 921d0f1); reading the script for who is where is HQ's.
 
 What changed from gamface-S8:
 

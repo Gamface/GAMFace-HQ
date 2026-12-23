@@ -3,8 +3,10 @@ Mission Control's picture tool uses) instead of Lemonade's SD-Turbo on the lapto
 
 from __future__ import annotations
 
+import json
 import os
 import random
+import subprocess
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
@@ -27,6 +29,13 @@ def heavy_job(name: str):
 
 def unload(model: str | None = None) -> None:
     return None
+
+
+def image_size(path: Path) -> tuple[int, int]:
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "json", str(path)],
+                         capture_output=True, text=True, timeout=30, check=True).stdout
+    s = json.loads(out)["streams"][0]
+    return int(s["width"]), int(s["height"])
 
 
 def workflow(prompt: str, width: int, height: int, seed: int, prefix: str) -> dict:

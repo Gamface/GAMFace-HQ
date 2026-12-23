@@ -27,7 +27,7 @@ ALLOWED = {
     "narrated": {"script", "title", "media", "voice", "music", "aspect", "music_gain", "voice_speed"},
     "captions": {"video", "style", "burn"},
     "performance": {"recording", "song", "lyrics", "aspect"},
-    "explainer": {"title", "script", "aspect", "voice", "voice_speed", "music", "style", "captions", "transition", "motion", "intro", "sfx", "seed"},
+    "explainer": {"title", "script", "aspect", "voice", "voice_speed", "music", "style", "captions", "transition", "motion", "intro", "sfx", "seed", "characters"},
 }
 
 LABELS = {"themed_video": "Themed music video", "music_video": "Music video", "beat_edit": "Beat-cut edit", "shorts": "Shorts", "narrated": "Narrated video", "captions": "Captions", "performance": "Performance video", "explainer": "Explainer"}
@@ -84,6 +84,17 @@ def media_path(rel: str, root: Path | None = None, folder: bool = False) -> Path
     return p
 
 
+def explainer_characters(p: dict, root: Path | None) -> list[dict]:
+    """The explainer's recurring characters, checked, with their pictures' real paths (only ever
+    from the media folders)."""
+    from .js.video import characters
+
+    given = p.get("characters") or []
+    if not isinstance(given, list) or not all(isinstance(c, dict) for c in given):
+        raise ValueError("characters must be a list of {name, look} or {name, image}")
+    return characters.clean([{**c, "image": str(media_path(str(c["image"]), root))} if c.get("image") else c for c in given])
+
+
 def check(kind: str, p: dict, library) -> str | None:
     def song_ok(key: str, required: bool) -> str | None:
         sid = p.get(key)
@@ -129,6 +140,13 @@ def check(kind: str, p: dict, library) -> str | None:
                 return "Give the explainer a title"
             if len(str(p.get("script", "")).strip()) < 20:
                 return "Write the script: one paragraph per scene, '# Chapter' lines for chapters"
+            cast = explainer_characters(p, root)
+            if cast:
+                from .js.video import explainer
+
+                scenes = explainer.split_script(str(p["script"]), [c["name"] for c in cast])
+                if not any(s.get("cast") for s in scenes):
+                    return "No scene has a character in it: name them in the script, or start a paragraph with [" + cast[0]["name"] + " | the place]"
             return song_ok("music", False)
         if kind == "themed_video":
             sources = p.get("sources") or ["stock"]
@@ -156,6 +174,7 @@ def _finished(base: Path, before: dict[Path, float], data: Path) -> list[str]:
         if before.get(f) == m or "cache" in f.relative_to(base).parts:
             continue
         keep = f.suffix.lower() in (".mp4", ".srt", ".otio", ".lrc") or f.name == "chapters.txt" or (f.name.startswith("thumbnail") and f.suffix.lower() in (".png", ".jpg"))
+        keep = keep or (f.parent.name == "characters" and f.suffix.lower() == ".png")  # an explainer's cut-outs
         if keep and not re.match(r"^(seg|part)-\d", f.name):
             out.append(str(f.relative_to(data)))
     return sorted(out, key=lambda r: (not r.endswith(".mp4"), r))
@@ -199,7 +218,7 @@ def run(kind: str, p: dict, data: Path, progress) -> dict:
         title = " ".join(str(p["title"]).split())[:80]
         explainer.create(title, str(p["script"]), None, p.get("aspect") or "16:9", p.get("voice") or None, float(p.get("voice_speed") or 1.0),
                          str(p["music"]) if p.get("music") else None, p.get("style") or None, _int(p.get("seed")), bool(p.get("intro", True)),
-                         p.get("captions") or None, p.get("transition") or None, p.get("motion") or None, bool(p.get("sfx", True)))
+                         p.get("captions") or None, p.get("transition") or None, p.get("motion") or None, bool(p.get("sfx", True)), explainer_characters(p, data))
         report = explainer.build(title, lambda step, frac=None: progress(f"explainer: {step}" + (f" ({int(frac * 100)}%)" if frac is not None else "")))
     elif kind == "themed_video":
         report, extra = themed(p, data, progress)

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import path from "path";
 import type { JsonChat } from "./ollama";
 import { privateBlock, sanitize } from "./privacy";
+import { wantsCharacterVideo } from "./video";
 
 // The agent team: who is on it, how tasks get routed, and how the lead hands
 // work to teammates. Keys match AgentTargetSchema in ../schemas/agent.ts.
@@ -136,6 +137,9 @@ export function wantsPicture(prompt: string): boolean {
 /** Whether an installed tool makes pictures. */
 const canMakePictures = () => hasTool((n) => n.endsWith(".generate_image"));
 
+/** Whether the studio can make videos with recurring characters. */
+export const canMakeCharacterVideos = () => hasTool((n) => n === "studio.make_character_video");
+
 const OWN_CODE_OR_GITHUB =
   /\b(your|its|hq'?s|mission control'?s|jarvis'?s)\s+(own\s+)?(source\s+)?(code|codebase|repo(sitory)?|source)\b|\b(your|its)\s+own\s+(code|source)\b|\bgithub\b|\bpull requests?\b|\bPRs?\b|\b(recent|latest|last)\s+commits?\b/i;
 
@@ -163,6 +167,8 @@ export function keywordRoute(prompt: string): AgentKey {
   if (wantsCodeOrGitHub(prompt) && hasCodeTools()) return "tools";
   // "Find design inspiration for…": Inspo's curated sites answer that faster than browsing
   if (wantsDesignReferences(prompt) && hasDesignTools()) return "tools";
+  // "Make a cartoon about…": the studio's character videos
+  if (wantsCharacterVideo(prompt) && canMakeCharacterVideos()) return "tools";
   // "Make a photo of…" is for the picture tool (or Jarvis, to say there isn't one), never Vision
   if (wantsPicture(prompt)) return canMakePictures() ? "tools" : "planner";
   for (const [key, pattern] of KEYWORDS) if (pattern.test(prompt)) return key;
@@ -172,6 +178,7 @@ export function keywordRoute(prompt: string): AgentKey {
 export async function routeTask(chat: JsonChat, model: string, prompt: string): Promise<{ agent: AgentKey; reason: string }> {
   if (wantsCodeOrGitHub(prompt) && hasCodeTools()) return { agent: "tools", reason: "Mission Control's code or GitHub" };
   if (wantsDesignReferences(prompt) && hasDesignTools()) return { agent: "tools", reason: "design references" };
+  if (wantsCharacterVideo(prompt) && canMakeCharacterVideos()) return { agent: "tools", reason: "a video with characters" };
   // Small routing models send "make a photo of…" to Vision, which only reads pictures
   if (wantsPicture(prompt)) return canMakePictures() ? { agent: "tools", reason: "make a picture" } : { agent: "planner", reason: "no picture tool installed" };
   try {
