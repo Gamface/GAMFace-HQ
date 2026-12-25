@@ -427,7 +427,7 @@ class ServerTests(unittest.TestCase):
                 return e.code, e.read(), dict(e.headers)
 
         data = base64.b64encode(tone(tmp / "u.wav", 300, 4).read_bytes()).decode()
-        code, body, _ = call("POST", "/songs", {"title": "Upload", "filename": "u.wav", "data": f"data:audio/wav;base64,{data}"})
+        code, body, _ = call("POST", "/songs", {"title": "Upload", "filename": "u.wav", "data": f"data:audio/wav;base64,{data}", "split": True})
         self.assertEqual(code, 201, body)
         sid = json.loads(body)["id"]
         for _ in range(120):

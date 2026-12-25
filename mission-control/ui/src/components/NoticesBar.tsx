@@ -12,7 +12,7 @@ interface Notice {
   count: number;
 }
 
-const ICON: Record<string, string> = { budget: "💸", "local-only": "🔒", "price-missing": "🏷", fallback: "↪", "read-only": "👁", routine: "⏱", skill: "✨" };
+const ICON: Record<string, string> = { budget: "💸", "local-only": "🔒", "price-missing": "🏷", fallback: "↪", "read-only": "👁", routine: "⏱", skill: "✨", book: "📚", health: "🩺", studio: "🎬", vault: "📓", codex: "🌙" };
 
 export default function NoticesBar() {
   const [list, setList] = useState<Notice[]>([]);

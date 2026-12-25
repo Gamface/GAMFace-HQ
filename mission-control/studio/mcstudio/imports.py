@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from pathlib import Path
 
 IMPORT_DIR = Path(os.environ.get("IMPORT_DIR", "/import"))
 IMAGES = {".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".bmp", ".gif", ".psd", ".svg", ".pdf"}
 AUDIO = {".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wma", ".aif", ".aiff", ".mp4", ".mov", ".webm", ".mkv"}
+VIDEOS = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
 MAX_LIST = 200
 
 
@@ -56,11 +58,15 @@ def roots() -> list[tuple[str, Path, str]]:
     return found
 
 
-def find_any(query: str = "", exts: set[str] | None = None) -> list[dict]:
-    """Matching files in every shared folder; each says which folder it's in."""
+def find_any(query: str = "", exts: set[str] | None = None, recent_hours: float = 0) -> list[dict]:
+    """Matching files in every shared folder; each says which folder it's in. With recent_hours,
+    only files changed in that many hours, newest first (what you just exported)."""
     out = []
     for name, mount, _ in roots():
         out += [{**f, "folder": name} for f in find(query, mount, exts)]
+    if recent_hours > 0:
+        since = time.time() * 1000 - recent_hours * 3600_000
+        out = sorted((f for f in out if f["modified"] >= since), key=lambda f: -f["modified"])
     return out[:MAX_LIST]
 
 
@@ -97,10 +103,10 @@ def find(query: str = "", root: Path | None = None, exts: set[str] | None = None
             hay = rel.lower()
             if all(w in hay for w in words):
                 try:
-                    size = p.stat().st_size
+                    st = p.stat()
                 except OSError:
                     continue
-                out.append({"path": rel, "name": f, "sizeMB": round(size / 1048576, 1)})
+                out.append({"path": rel, "name": f, "sizeMB": round(st.st_size / 1048576, 1), "modified": int(st.st_mtime * 1000)})
                 if len(out) >= MAX_LIST:
                     return out
     return out
