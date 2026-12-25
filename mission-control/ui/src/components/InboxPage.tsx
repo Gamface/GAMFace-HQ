@@ -33,8 +33,21 @@ interface InboxCard {
 
 type ReviewItem = InboxCard & ({ kind: "plan"; plan: PlanState } | { kind: "result" });
 
+/** An answer you gave that hasn't gone back to its card yet. */
+interface SendingAnswer {
+  id: string;
+  taskTitle: string;
+  question: string;
+  answer?: string;
+  answeredAt?: number;
+  taskStatus?: string;
+  waitingOnOther: boolean;
+  queueFull: boolean;
+}
+
 interface Inbox {
   questions: InboxQuestion[];
+  sending?: SendingAnswer[];
   review: ReviewItem[];
   finished: InboxCard[];
   approvals: number;
@@ -252,6 +265,19 @@ export default function InboxPage() {
             <QuestionCard key={q.id} q={q} onDone={() => void load()} />
           ))}
           {!inbox.questions.length && !inbox.approvals && <p className="text-xs text-slate-600">No questions.</p>}
+          {(inbox.sending ?? []).length > 0 && (
+            <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3 space-y-1.5">
+              <p className="text-[11px] uppercase tracking-wider text-slate-500">Answered, on the way to the card</p>
+              {inbox.sending!.map((a) => (
+                <p key={a.id} className="text-xs text-slate-300">
+                  <span className="text-slate-500">{a.taskTitle}:</span> “{a.question}” → <b className="text-slate-100">{a.answer}</b>{" "}
+                  <span className="text-amber-300/90">
+                    · {a.waitingOnOther ? "goes back once you answer the card's other question" : a.taskStatus && RUNNING.includes(a.taskStatus) ? "goes back when the card finishes" : a.queueFull ? "queue is full; goes back when there's room" : "going back now"}
+                  </span>
+                </p>
+              ))}
+            </div>
+          )}
         </Section>
         <Section title="To review" count={inbox.review.length} hint="plans to mark up, results you wanted to check">
           {inbox.review.map((r) => (

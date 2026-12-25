@@ -308,3 +308,15 @@ test("the Telegram copy of an answer leaves out its Inbox lines; questions come 
   assert.equal(withoutInboxLines(answer), "Built the schema assuming Postgres.");
   assert.equal(withoutInboxLines("No questions.\n❓ A question mark at the start of a line is kept"), "No questions.\n❓ A question mark at the start of a line is kept");
 });
+
+test("answers not yet back on their card are found across every card, oldest first", () => {
+  const qs = questionStore();
+  const [a] = qs.post({ id: "t1", title: "x", agent: "planner" }, [{ question: "A?", options: [] }]);
+  const [b] = qs.post({ id: "t2", title: "y", agent: "planner" }, [{ question: "B?", options: [] }]);
+  qs.post({ id: "t3", title: "z", agent: "planner" }, [{ question: "Still open?", options: [] }]);
+  qs.answer(a.id, "yes");
+  qs.answer(b.id, "no");
+  assert.deepEqual(qs.allUndelivered().map((q) => q.taskId), ["t1", "t2"], "open questions aren't included");
+  qs.markDelivered([a.id]);
+  assert.deepEqual(qs.allUndelivered().map((q) => q.taskId), ["t2"], "delivered ones drop out");
+});

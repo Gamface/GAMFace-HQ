@@ -1680,6 +1680,8 @@ async function runTask(task: Task) {
 // next task is picked by priority, board order and dependencies, preferring
 // one that uses the model already loaded (see pickNext).
 async function pump() {
+  // A slot may have opened for answers that found the queue full
+  retryAnswers();
   if (runningTaskId || backgroundBusy) return;
   const task = pickNext(tasks, { lastModel: lastModelRef, modelOf: plannedModel, maxWaitMs: MODEL_GROUP_MAX_WAIT_MS });
   if (!task) return runBackgroundJob();
@@ -1973,6 +1975,7 @@ function cancel(taskId: string | undefined, res: Response) {
     task.finishedAt = Date.now();
     emit(task, "canceled", "[Removed from queue]");
     notifyDone(task);
+    void pump(); // its slot may let a waiting answer through
   } else {
     task.abortReason = "user";
     task.controller?.abort();
@@ -4094,17 +4097,46 @@ app.get("/api/search", (req, res) => {
  * Sends a card the answers it's been waiting for, once it's finished and every question
  * it asked is answered or dismissed. Returns why not when it can't go yet.
  */
-function deliverAnswers(task: Task): string | null {
+function deliverAnswers(task: Task, retrying = false): string | null {
   const ready = readyToDeliver(questions, task.id, TERMINAL_STATUSES.includes(task.status));
   if (!ready.length) return null;
   const err = replyTo(task, { message: answerMessage(ready), targetAgent: "same" });
   if (err) {
-    hive.log("inbox", "not sent", `${err} (the answer waits on the card)`, task.id);
+    // Logged once; the retries below try again without repeating it
+    if (!retrying) hive.log("inbox", "not sent yet", `${err}; it goes back once it can`, task.id);
     return err;
   }
   questions.markDelivered(ready.map((q) => q.id));
   hive.log("inbox", "answered", ready.map((q) => `${q.question} → ${q.answer}`).join("; "), task.id);
   return null;
+}
+
+/**
+ * Answers that couldn't go back to their card yet (the queue was full), sent oldest first
+ * as soon as there's room. Runs on every queue pump and every 30 seconds, and after a
+ * restart, since undelivered answers are kept in the database.
+ */
+let retryingAnswers = false;
+function retryAnswers() {
+  // Delivering wakes the queue, which would call this again: one pass at a time
+  if (retryingAnswers) return;
+  retryingAnswers = true;
+  try {
+    const cards = [...new Set(questions.allUndelivered().map((q) => q.taskId))];
+    for (const id of cards) {
+      if (store.queuedCount() >= MAX_QUEUE) return;
+      const task = tasks.get(id);
+      if (task) deliverAnswers(task, true);
+    }
+  } finally {
+    retryingAnswers = false;
+  }
+}
+setInterval(retryAnswers, 30_000).unref?.();
+
+/** Why an answer didn't go back to its card yet, in words for you. */
+function notSentReason(err: string): string {
+  return err.startsWith("Queue is full") ? "The queue is full, so it goes back to the card as soon as there's room" : err;
 }
 
 const INBOX_FINISHED_MS = 3 * 24 * 60 * 60_000;
@@ -4140,6 +4172,16 @@ app.get("/api/inbox", (_req, res) => {
     finished,
     approvals: approvals.pending().length,
     answered: questions.recent(10),
+    // Answered, but not back on their card yet (it's busy, or the queue is full)
+    sending: questions
+      .allUndelivered()
+      .filter((q) => tasks.has(q.taskId))
+      .map((q) => ({
+        ...q,
+        taskStatus: tasks.get(q.taskId)?.status,
+        waitingOnOther: questions.open(q.taskId).length > 0,
+        queueFull: store.queuedCount() >= MAX_QUEUE,
+      })),
     count: waitingOnYou,
   });
 });
@@ -4171,7 +4213,11 @@ function answerQuestion(
     task,
     reason: delivered
       ? undefined
-      : err ?? (TERMINAL_STATUSES.includes(task.status) ? "It goes back once you answer the card's other question" : "The card is busy; it gets your answer as soon as it finishes"),
+      : err
+        ? notSentReason(err)
+        : TERMINAL_STATUSES.includes(task.status)
+          ? "It goes back once you answer the card's other question"
+          : "The card is busy; it gets your answer as soon as it finishes",
   };
 }
 
