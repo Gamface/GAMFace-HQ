@@ -35,6 +35,15 @@ export function questionCodeIn(text: string | undefined): string | null {
   return all.length ? all[all.length - 1][1] : null;
 }
 
+const COMMANDS = ["start", "help", "status", "approvals", "approve", "deny", "questions", "answer", "dismiss"];
+
+/** True when the text is one of the bot's commands (or /<agent> …), not just text starting with "/". */
+export function isCommand(text: string): boolean {
+  if (!text.startsWith("/")) return false;
+  const cmd = text.slice(1).split(/\s+/)[0].split("@")[0].toLowerCase();
+  return COMMANDS.includes(cmd) || (AGENT_KEYS as string[]).includes(cmd);
+}
+
 interface IncomingMessage {
   chat?: { id?: number | string };
   text?: string;
@@ -228,8 +237,9 @@ export class TelegramBot {
       return;
     }
     this.logMsg({ dir: "in", chatId, text: text.slice(0, 1000), at: Date.now() });
-    // A reply to a question (or to its "type your answer" prompt) answers it
-    const repliedCode = !text.startsWith("/") ? questionCodeIn(message.reply_to_message?.text) : null;
+    // A reply to a question (or to its "type your answer" prompt) answers it, even one that
+    // starts with "/" like a path; only a real command typed as a reply runs as the command
+    const repliedCode = isCommand(text) ? null : questionCodeIn(message.reply_to_message?.text);
     if (repliedCode) {
       if (!this.deps.question?.(repliedCode)) return this.send(chatId, "That question isn't waiting any more, so your reply wasn't used. Send it again (not as a reply) to start a new task.");
       return void (await this.answer(chatId, repliedCode, text));

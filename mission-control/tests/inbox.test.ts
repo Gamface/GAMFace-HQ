@@ -2,13 +2,13 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { QuestionStore, answerMessage, parseAsks, readyToDeliver } from "../src/hq/inbox";
+import { QuestionStore, answerMessage, parseAsks, readyToDeliver, withoutInboxLines } from "../src/hq/inbox";
 import { applyAnnotations, blockText, cleanAnnotations, planBlocks, reviewMessage } from "../src/hq/plans";
 import type { PlanAnnotation } from "../src/hq/plans";
 import { boardColumn } from "../src/schemas/agent";
 import { dependenciesMet } from "../src/hq/taskstore";
 import type { Task } from "../src/hq/taskstore";
-import { TelegramBot, questionCodeIn } from "../src/hq/telegram";
+import { TelegramBot, isCommand, questionCodeIn } from "../src/hq/telegram";
 
 // --- Questions ---------------------------------------------------------------------
 
@@ -285,4 +285,26 @@ test("telegram: the code in a question message is found from its text", () => {
   assert.equal(questionCodeIn("“/answer 111111 x” said the agent\nOr /answer abc123 <your answer>"), "abc123", "the last one wins");
   assert.equal(questionCodeIn("no code here"), null);
   assert.equal(questionCodeIn(undefined), null);
+});
+
+test("telegram: a reply that starts with / is still an answer; real commands still run", async () => {
+  await withBot(async ({ bot, sent, answered, submitted }) => {
+    const q = "❓ Jarvis asks: Any brand colours?\nOr /answer def456 <your answer>";
+    await bot.handle({ chat: { id: 42 }, text: "/srv/brand/colours.txt", reply_to_message: { text: q } });
+    assert.deepEqual(answered, ["def456=/srv/brand/colours.txt"]);
+    assert.deepEqual(submitted, []);
+    await bot.handle({ chat: { id: 42 }, text: "/questions", reply_to_message: { text: q } });
+    assert.equal(texts(sent).at(-1), "abc123: Which database?", "a command typed as a reply runs as the command");
+  });
+  assert.equal(isCommand("/status"), true);
+  assert.equal(isCommand("/coder fix it"), true);
+  assert.equal(isCommand("/answer@MyBot abc123 x"), true);
+  assert.equal(isCommand("/srv/backups"), false);
+  assert.equal(isCommand("plain"), false);
+});
+
+test("the Telegram copy of an answer leaves out its Inbox lines; questions come separately", () => {
+  const answer = "Built the schema assuming Postgres.\n\n❓ Waiting in your Inbox: Which database? (Postgres / SQLite)\n❓ Waiting in your Inbox: Dark mode?";
+  assert.equal(withoutInboxLines(answer), "Built the schema assuming Postgres.");
+  assert.equal(withoutInboxLines("No questions.\n❓ A question mark at the start of a line is kept"), "No questions.\n❓ A question mark at the start of a line is kept");
 });

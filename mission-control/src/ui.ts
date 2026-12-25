@@ -66,7 +66,7 @@ import { DOC_ID, DocCache, cleanName, extractPdf, partsOf, pdfPageCount, withPag
 import type { PdfText } from "./hq/docs";
 import { Scheduler } from "./hq/scheduler";
 import { ApprovalCenter, ApprovalPolicySchema } from "./hq/approvals";
-import { ASK_RULES, QuestionStore, answerMessage, parseAsks, readyToDeliver } from "./hq/inbox";
+import { ASK_RULES, INBOX_LINE, QuestionStore, answerMessage, parseAsks, readyToDeliver, withoutInboxLines } from "./hq/inbox";
 import type { Question } from "./hq/inbox";
 import { PLAN_RULES, cleanAnnotations, applyAnnotations, reviewMessage } from "./hq/plans";
 import type { ActionRequest, Approval } from "./hq/approvals";
@@ -413,8 +413,10 @@ function notifyQuestions(task: Task, asked: Question[]) {
   const open = new Set(questions.open(task.id).map((q) => q.id));
   for (const q of asked.filter((x) => open.has(x.id))) {
     const who = TEAM[q.agent as AgentTarget]?.name ?? q.agent;
+    // The options in full: button labels are cut short. Not numbered, since typed numbers are taken as written.
+    const choices = q.options.length ? `\n\nOptions:\n${q.options.map((o) => `• ${o}`).join("\n")}` : "";
     const how = q.options.length ? "Tap an option, or reply to this message with your own answer." : "Reply to this message with your answer.";
-    const text = `❓ ${who} asks (card: ${q.taskTitle}):\n${q.question}\n\n${how}\nOr /answer ${q.code} <your answer> · /dismiss ${q.code}`;
+    const text = `❓ ${who} asks (card: ${q.taskTitle}):\n${q.question}${choices}\n\n${how}\nOr /answer ${q.code} <your answer> · /dismiss ${q.code}`;
     telegram.sendQuestion(chat, text, q.code, q.options).catch((e) => hive.log("telegram", "error", `question ${q.code} not sent: ${String(e)}`, task.id));
   }
 }
@@ -1584,7 +1586,7 @@ async function runTask(task: Task) {
       task.answer = fromAnswer.text;
       const posted = questions.post({ id: task.id, title: task.title || task.prompt.slice(0, 80), agent: lead }, fromAnswer.asks);
       askedNow = posted;
-      task.answer += `\n\n${posted.map((q) => `❓ Waiting in your Inbox: ${q.question}${q.options.length ? ` (${q.options.join(" / ")})` : ""}`).join("\n")}`;
+      task.answer += `\n\n${posted.map((q) => `${INBOX_LINE}${q.question}${q.options.length ? ` (${q.options.join(" / ")})` : ""}`).join("\n")}`;
       for (const q of posted) log(lead, "question", q.question);
     }
     if (planning) {
@@ -2390,7 +2392,8 @@ function notifyDone(task: Task) {
   if (!telegram || task.source !== "telegram" || !task.chatId) return;
   const text =
     task.status === "complete"
-      ? task.answer || "(no answer)"
+      ? // Its questions follow as their own messages, with buttons
+        withoutInboxLines(task.answer ?? "") || "(no answer)"
       : task.status === "error"
         ? `Task failed: ${task.error}`
         : "Task canceled.";
