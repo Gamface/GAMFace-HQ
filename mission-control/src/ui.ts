@@ -66,7 +66,8 @@ import { DOC_ID, DocCache, cleanName, extractPdf, partsOf, pdfPageCount, withPag
 import type { PdfText } from "./hq/docs";
 import { Scheduler } from "./hq/scheduler";
 import { ApprovalCenter, ApprovalPolicySchema } from "./hq/approvals";
-import { ASK_RULES, QuestionStore, answerMessage, parseAsks, readyToDeliver } from "./hq/inbox";
+import { ASK_RULES, INBOX_LINE, QuestionStore, answerMessage, parseAsks, readyToDeliver, withoutInboxLines } from "./hq/inbox";
+import type { Question } from "./hq/inbox";
 import { PLAN_RULES, cleanAnnotations, applyAnnotations, reviewMessage } from "./hq/plans";
 import type { ActionRequest, Approval } from "./hq/approvals";
 import { PROFILE_NAME, Profiles } from "./hq/profiles";
@@ -403,6 +404,23 @@ setInterval(() => {
 }, 60_000).unref();
 
 /** Sends a waiting request to Telegram, with buttons. */
+/** Sends a card's new Inbox questions to Telegram, with a button per option. */
+function notifyQuestions(task: Task, asked: Question[]) {
+  if (!telegram) return;
+  const chat = task.chatId ?? [...TELEGRAM_ALLOWED][0];
+  if (!chat) return;
+  // Only the ones still open: one may have been answered on the dashboard meanwhile
+  const open = new Set(questions.open(task.id).map((q) => q.id));
+  for (const q of asked.filter((x) => open.has(x.id))) {
+    const who = TEAM[q.agent as AgentTarget]?.name ?? q.agent;
+    // The options in full: button labels are cut short. Not numbered, since typed numbers are taken as written.
+    const choices = q.options.length ? `\n\nOptions:\n${q.options.map((o) => `• ${o}`).join("\n")}` : "";
+    const how = q.options.length ? "Tap an option, or reply to this message with your own answer." : "Reply to this message with your answer.";
+    const text = `❓ ${who} asks (card: ${q.taskTitle}):\n${q.question}${choices}\n\n${how}\nOr /answer ${q.code} <your answer> · /dismiss ${q.code}`;
+    telegram.sendQuestion(chat, text, q.code, q.options).catch((e) => hive.log("telegram", "error", `question ${q.code} not sent: ${String(e)}`, task.id));
+  }
+}
+
 function notifyApproval(a: Approval) {
   if (!telegram) return;
   const t = tasks.get(a.taskId);
@@ -1157,6 +1175,8 @@ async function runTask(task: Task) {
     if (useTeam) hive.log(agent, event, hiveSummary(task, event, summary), task.id);
   };
   let openSub: Task | null = null;
+  // Questions this run posted to the Inbox, sent to Telegram once it's done
+  let askedNow: Question[] = [];
 
   try {
     // A reply to a finished card continues its conversation: the current round answers
@@ -1565,7 +1585,8 @@ async function runTask(task: Task) {
     if (fromAnswer.asks.length) {
       task.answer = fromAnswer.text;
       const posted = questions.post({ id: task.id, title: task.title || task.prompt.slice(0, 80), agent: lead }, fromAnswer.asks);
-      task.answer += `\n\n${posted.map((q) => `❓ Waiting in your Inbox: ${q.question}${q.options.length ? ` (${q.options.join(" / ")})` : ""}`).join("\n")}`;
+      askedNow = posted;
+      task.answer += `\n\n${posted.map((q) => `${INBOX_LINE}${q.question}${q.options.length ? ` (${q.options.join(" / ")})` : ""}`).join("\n")}`;
       for (const q of posted) log(lead, "question", q.question);
     }
     if (planning) {
@@ -1647,6 +1668,8 @@ async function runTask(task: Task) {
     task.activeAgent = undefined;
     store.save(task);
     notifyDone(task);
+    // This run's questions go to Telegram after its answer (the bot sends in order)
+    if (askedNow.length) notifyQuestions(task, askedNow);
     // Answers you gave while it was running go back to it now
     deliverAnswers(task);
   }
@@ -2369,7 +2392,8 @@ function notifyDone(task: Task) {
   if (!telegram || task.source !== "telegram" || !task.chatId) return;
   const text =
     task.status === "complete"
-      ? task.answer || "(no answer)"
+      ? // Its questions follow as their own messages, with buttons
+        withoutInboxLines(task.answer ?? "") || "(no answer)"
       : task.status === "error"
         ? `Task failed: ${task.error}`
         : "Task canceled.";
@@ -2388,6 +2412,32 @@ if (TELEGRAM_BOT_TOKEN) {
     },
     log: (event, summary) => hive.log("telegram", event, summary),
     decide: (code, approve, scope) => approvals.decide(code, approve, "telegram", scope),
+    question: (code) => {
+      const q = questions.get(code);
+      return q && q.status === "open" && tasks.has(q.taskId) ? { question: q.question, options: q.options } : undefined;
+    },
+    answerQuestion: (code, answer) => {
+      const out = answerQuestion(code, { answer });
+      if (!out.ok) return { ok: false, message: out.error.endsWith("more") ? `${out.error}.` : `Not answered: ${out.error}.` };
+      const said = `Answered “${out.question.question.slice(0, 200)}”: ${answer.slice(0, 200)}.`;
+      if (!out.delivered) return { ok: true, message: `${said} ${out.reason}.` };
+      // Cards started here report back here; the others show their result on the dashboard
+      const where = out.task?.source === "telegram" && out.task.chatId ? "Its new answer will come here." : "Its new answer will be on the dashboard.";
+      return { ok: true, message: `${said} The card is running again. ${where}` };
+    },
+    dismissQuestion: (code) => {
+      const q = questions.get(code);
+      if (!q || !questions.dismiss(q.id)) return false;
+      const task = tasks.get(q.taskId);
+      if (task) deliverAnswers(task);
+      return true;
+    },
+    questionsText: () =>
+      questions
+        .open()
+        .filter((q) => tasks.has(q.taskId))
+        .map((q) => `${q.code}: ${q.question}${q.options.length ? ` (${q.options.join(" / ")})` : ""} (card: ${q.taskTitle})`)
+        .join("\n"),
     pendingText: () => approvals.pending().map((a) => `${a.code}: ${describeAction(a)}${a.risk === "high" ? " ⚠" : ""} (card: ${a.taskTitle})`).join("\n"),
   });
   telegram.start();
@@ -4094,22 +4144,41 @@ app.get("/api/inbox", (_req, res) => {
   });
 });
 
-app.post("/api/inbox/questions/:id", requireToken, (req, res) => {
-  const parsed = QuestionAnswerSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: "An answer is needed" });
-  const q = questions.answer(String(req.params.id), parsed.data.answer, parsed.data.note);
-  if (!q) return res.status(409).json({ error: "That question isn't waiting any more" });
+/**
+ * Your answer to a question, from the dashboard or Telegram: recorded, then sent back to
+ * its card when the card can take it. Says why it didn't go yet when it couldn't.
+ */
+function answerQuestion(
+  idOrCode: string,
+  input: unknown,
+): { status: 200; ok: true; delivered: boolean; reason?: string; question: Question; task?: Task } | { status: 400 | 409; ok: false; error: string } {
+  const parsed = QuestionAnswerSchema.safeParse(input);
+  if (!parsed.success) {
+    const long = typeof (input as { answer?: unknown })?.answer === "string" && ((input as { answer: string }).answer.length > 1000);
+    return { status: 400, ok: false, error: long ? "That answer is too long (1000 characters at most)" : "An answer is needed" };
+  }
+  const q = questions.answer(idOrCode, parsed.data.answer, parsed.data.note);
+  if (!q) return { status: 409, ok: false, error: "That question isn't waiting any more" };
   const task = tasks.get(q.taskId);
-  if (!task) return res.json({ ok: true, delivered: false, reason: "The card is no longer on the board" });
+  if (!task) return { status: 200, ok: true, delivered: false, reason: "The card is no longer on the board", question: q };
   const err = deliverAnswers(task);
   const delivered = !questions.undelivered(task.id).length;
-  res.json({
+  return {
+    status: 200,
     ok: true,
     delivered,
+    question: q,
+    task,
     reason: delivered
       ? undefined
       : err ?? (TERMINAL_STATUSES.includes(task.status) ? "It goes back once you answer the card's other question" : "The card is busy; it gets your answer as soon as it finishes"),
-  });
+  };
+}
+
+app.post("/api/inbox/questions/:id", requireToken, (req, res) => {
+  const out = answerQuestion(String(req.params.id), req.body);
+  if (!out.ok) return res.status(out.status).json({ error: out.error });
+  res.json({ ok: true, delivered: out.delivered, reason: out.reason });
 });
 
 app.post("/api/inbox/questions/:id/dismiss", requireToken, (req, res) => {

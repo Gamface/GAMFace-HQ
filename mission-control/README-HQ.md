@@ -16,7 +16,7 @@ your existing Mission Control. Your UI, the `/api/agent/*` routes, the legacy
 | **Exfiltration guard** | `src/hq/guard.ts` | API keys, tokens, private keys and `password=` values are redacted from the live stream (even when split across token batches), the hive log, memories, notes and Telegram. |
 | **Decision Inbox** | `src/hq/inbox.ts`, `ui/src/components/InboxPage.tsx` | One page for everything waiting on you: agents leave questions instead of stopping to wait, plans wait for your markup, and finished work is listed. Answers go back to their card as a reply. See *Decision Inbox and Plan Markup*. |
 | **Plan Markup** | `src/hq/plans.ts`, `ui/src/components/PlanReview.tsx` | *Plan first* cards write a plan and stop. Comment on, cut or replace parts of it, then send it back for another version or approve it and the card does the work. |
-| **Telegram** | `src/hq/telegram.ts` | Long-polling bot with a chat ID allowlist. `/coder …` picks an agent, `/status` shows the queue. Answers come back when the task finishes. |
+| **Telegram** | `src/hq/telegram.ts` | Long-polling bot with a chat ID allowlist. `/coder …` picks an agent, `/status` shows the queue. Answers come back when the task finishes. Inbox questions arrive with a button per option; tap one or reply to answer (`/questions`, `/answer <code> …`). |
 
 | **Code preview** | `ui/src/components/PreviewPane.tsx` | **Preview** tab renders the HTML, CSS and JavaScript from the selected task in a sandboxed frame (no access to Mission Control). Reload, open in a new tab, copy the HTML, or show the code blocks. Other languages are listed but not run. |
 | **Visible browser** | `src/hq/browser.ts`, `src/hq/browser-agent.ts`, `ui/src/components/BrowserPane.tsx` | The browser agent now drives a real headless Chrome (its own container) step by step: open, click, type, scroll, back, then answer with its sources. The **Browser** tab shows the live screen, the address bar and every action, and opens by itself when browsing starts. Works for direct tasks and when Jarvis delegates to the browser. |
@@ -963,6 +963,19 @@ How agents ask: they end their answer with `<ask options="A|B|C">Question?</ask>
 2, 2–5 options each; no options means an open question). Mission Control takes these out of
 the answer, posts them to the Inbox and adds a line naming them. Routines, voice and eval runs
 don't ask (nobody is there to answer). Questions live in the `questions` table beside the cards.
+
+**Answering from Telegram.** With Telegram set up, each new question also goes to the card's
+chat (or the first allowed chat for cards started elsewhere) once the card's answer is out:
+- **Tap an option** to answer. The buttons go away and the bot says what happens next: the card
+  runs again, or waits until you answer its other question, or gets it once it finishes.
+- **✍ Something else…** opens a reply box; **reply to the question** (or that box) with your own
+  answer. A question with no options opens the reply box straight away.
+- `/questions` lists what's waiting, `/answer <code> <your answer>` and `/dismiss <code>` work
+  too. What you type is the answer as written (a typed "2" is "2", not option 2).
+- A reply to a question that was already answered (on the dashboard, say) is refused, never
+  turned into a new task. Plain messages that aren't replies still start tasks as before.
+- Cards started from Telegram send their new answer back to the chat; others show it on the
+  dashboard.
 
 Code: `src/hq/inbox.ts` (questions), `src/hq/plans.ts` (plan blocks and edits, shared with
 the dashboard), `ui/src/components/InboxPage.tsx`, `ui/src/components/PlanReview.tsx`.

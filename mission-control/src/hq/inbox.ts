@@ -153,6 +153,21 @@ export class QuestionStore {
   }
 }
 
+/** How an answer names the questions it left in the Inbox (one line each). */
+export const INBOX_LINE = "❓ Waiting in your Inbox: ";
+
+/**
+ * An answer without its "waiting in your Inbox" lines, for Telegram: there each question
+ * comes as its own message with buttons, and a reply to this copy couldn't answer it.
+ */
+export function withoutInboxLines(text: string): string {
+  return text
+    .split("\n")
+    .filter((line) => !line.startsWith(INBOX_LINE))
+    .join("\n")
+    .trim();
+}
+
 /** The reply a card gets with your answers. */
 export function answerMessage(answered: Question[]): string {
   const parts = answered.map((q) => `You asked: ${q.question}\nMy answer: ${q.answer}${q.note ? `\nNote: ${q.note}` : ""}`);
