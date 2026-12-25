@@ -19,6 +19,26 @@ export interface TelegramDeps {
   decide?: (code: string, approve: boolean, scope: "once" | "card") => boolean;
   /** The approval requests that are waiting, as text */
   pendingText?: () => string;
+  /** An open Inbox question by its short code (its options, to read a button press) */
+  question?: (code: string) => { question: string; options: string[] } | undefined;
+  /** Answers an Inbox question; the message says what happens next */
+  answerQuestion?: (code: string, answer: string) => { ok: boolean; message: string };
+  /** Dismisses an Inbox question; false when it isn't open any more */
+  dismissQuestion?: (code: string) => boolean;
+  /** The open Inbox questions, as text */
+  questionsText?: () => string;
+}
+
+/** The short code a question message or "type your answer" prompt carries, from its text. */
+export function questionCodeIn(text: string | undefined): string | null {
+  const all = [...(text ?? "").matchAll(/\/answer ([a-f0-9]{6})\b/g)];
+  return all.length ? all[all.length - 1][1] : null;
+}
+
+interface IncomingMessage {
+  chat?: { id?: number | string };
+  text?: string;
+  reply_to_message?: { text?: string };
 }
 
 interface CallbackQuery {
@@ -35,6 +55,8 @@ export class TelegramBot {
   private deps: TelegramDeps;
   private stopped = false;
   private msgs: TelegramMessage[] = [];
+  // Messages go out one at a time, so a card's answer arrives before its questions
+  private outbox: Promise<unknown> = Promise.resolve();
 
   constructor(token: string, allowed: Set<string>, deps: TelegramDeps) {
     this.token = token;
@@ -62,15 +84,53 @@ export class TelegramBot {
       body: JSON.stringify(params),
       signal: AbortSignal.timeout(timeoutMs),
     });
-    return (await res.json()) as { ok: boolean; result?: unknown };
+    return (await res.json()) as { ok: boolean; result?: unknown; description?: string };
   }
 
-  async send(chatId: string, text: string) {
+  /** Runs sends in order, one after another; a failed one doesn't hold up the rest. */
+  private queued<T>(job: () => Promise<T>): Promise<T> {
+    const run = this.outbox.then(job, job);
+    this.outbox = run.catch(() => {});
+    return run;
+  }
+
+  /** A Bot API call that must work: Telegram's refusals ({ok:false}) become errors. */
+  private async must(method: string, params: Record<string, unknown>) {
+    const out = await this.call(method, params, 20000);
+    if (!out.ok) throw new Error(`Telegram refused ${method}: ${out.description ?? "unknown error"}`);
+    return out;
+  }
+
+  send(chatId: string, text: string) {
     const clean = redact(text || "(empty)").text;
     this.logMsg({ dir: "out", chatId, text: clean.slice(0, 1000), at: Date.now() });
-    for (let i = 0; i < clean.length; i += 4000) {
-      await this.call("sendMessage", { chat_id: chatId, text: clean.slice(i, i + 4000) }, 20000);
-    }
+    return this.queued(async () => {
+      for (let i = 0; i < clean.length; i += 4000) {
+        await this.call("sendMessage", { chat_id: chatId, text: clean.slice(i, i + 4000) }, 20000);
+      }
+    });
+  }
+
+  /**
+   * An Inbox question. With options: a button per option, "Something else…" and Dismiss.
+   * Without: Telegram opens a reply box. Replying to the message (or /answer <code> …) answers it.
+   */
+  sendQuestion(chatId: string, text: string, code: string, options: string[]) {
+    const body = redact(text).text.slice(0, 3500);
+    const reply_markup = options.length
+      ? {
+          inline_keyboard: [
+            // Buttons carry the option's number, never its text: callback data is capped at 64 bytes
+            ...options.map((o, i) => [{ text: o.slice(0, 60), callback_data: `aq:${code}:${i}` }]),
+            [
+              { text: "✍ Something else…", callback_data: `aq:${code}:other` },
+              { text: "✕ Dismiss", callback_data: `aq:${code}:dismiss` },
+            ],
+          ],
+        }
+      : { force_reply: true, input_field_placeholder: "Your answer" };
+    this.logMsg({ dir: "out", chatId, text: body.slice(0, 1000), at: Date.now() });
+    return this.queued(() => this.must("sendMessage", { chat_id: chatId, text: body, reply_markup }));
   }
 
   /** An approval request, with Approve / Deny buttons. */
@@ -81,12 +141,35 @@ export class TelegramBot {
     await this.call("sendMessage", { chat_id: chatId, text: redact(text).text.slice(0, 4000), reply_markup: { inline_keyboard: [row] } }, 20000);
   }
 
-  /** A button press on an approval message. Only allowed chats count. */
+  private toast(id: string, text: string) {
+    return this.call("answerCallbackQuery", { callback_query_id: id, text: text.slice(0, 190) }, 10000).catch(() => {});
+  }
+
+  private clearButtons(chatId: string, q: CallbackQuery) {
+    if (!q.message) return Promise.resolve();
+    return this.call("editMessageReplyMarkup", { chat_id: chatId, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } }, 10000).catch(() => {});
+  }
+
+  /** Answers a question and reports what happens next. */
+  private async answer(chatId: string, code: string, answer: string) {
+    const out = this.deps.answerQuestion?.(code, answer) ?? { ok: false, message: "Questions can't be answered here." };
+    this.deps.log("question", `${code}: ${out.ok ? "answered" : "not answered"}`);
+    await this.send(chatId, out.message);
+    return out.ok;
+  }
+
+  /** A button press on an approval or question message. Only allowed chats count. */
   async handleCallback(q: CallbackQuery) {
     const chatId = String(q.message?.chat?.id ?? "");
+    if (!this.allowed.has(chatId)) {
+      await this.toast(q.id, "Not allowed");
+      return;
+    }
+    const ask = /^aq:([a-f0-9]{6}):(\d{1,2}|other|dismiss)$/.exec(q.data ?? "");
+    if (ask) return this.handleQuestionButton(q, chatId, ask[1], ask[2]);
     const m = /^ap:([a-f0-9]{6}):(once|card|deny)$/.exec(q.data ?? "");
-    if (!m || !this.allowed.has(chatId) || !this.deps.decide) {
-      await this.call("answerCallbackQuery", { callback_query_id: q.id, text: "Not allowed" }, 10000).catch(() => {});
+    if (!m || !this.deps.decide) {
+      await this.toast(q.id, "Not allowed");
       return;
     }
     const ok = this.deps.decide(m[1], m[2] !== "deny", m[2] === "card" ? "card" : "once");
@@ -97,7 +180,42 @@ export class TelegramBot {
     this.deps.log("approval", `${m[2]} ${m[1]}: ${ok ? "done" : "not waiting"}`);
   }
 
-  async handle(message: { chat?: { id?: number | string }; text?: string }) {
+  private async handleQuestionButton(q: CallbackQuery, chatId: string, code: string, pick: string) {
+    const open = this.deps.question?.(code);
+    if (!open) {
+      await this.toast(q.id, "That question isn't waiting any more.");
+      await this.clearButtons(chatId, q);
+      return;
+    }
+    if (pick === "other") {
+      // The question stays open and its buttons stay; the reply box carries the code
+      await this.toast(q.id, "Type your answer");
+      await this.queued(() =>
+        this.must("sendMessage", {
+          chat_id: chatId,
+          text: `Your answer to “${open.question.slice(0, 300)}” (reply to this message, or /answer ${code} …)`,
+          reply_markup: { force_reply: true, input_field_placeholder: "Your answer" },
+        }),
+      ).catch((e) => this.deps.log("error", String(e)));
+      return;
+    }
+    if (pick === "dismiss") {
+      const ok = this.deps.dismissQuestion?.(code) ?? false;
+      await this.toast(q.id, ok ? "Dismissed." : "That question isn't waiting any more.");
+      await this.clearButtons(chatId, q);
+      this.deps.log("question", `${code}: ${ok ? "dismissed" : "not open"}`);
+      return;
+    }
+    const option = open.options[Number(pick)];
+    if (option === undefined) {
+      await this.toast(q.id, "That option isn't there any more.");
+      return;
+    }
+    await this.toast(q.id, `Answered: ${option}`);
+    if (await this.answer(chatId, code, option)) await this.clearButtons(chatId, q);
+  }
+
+  async handle(message: IncomingMessage) {
     const chatId = String(message.chat?.id ?? "");
     let text = (message.text ?? "").trim();
     if (!chatId || !text) return;
@@ -110,6 +228,12 @@ export class TelegramBot {
       return;
     }
     this.logMsg({ dir: "in", chatId, text: text.slice(0, 1000), at: Date.now() });
+    // A reply to a question (or to its "type your answer" prompt) answers it
+    const repliedCode = !text.startsWith("/") ? questionCodeIn(message.reply_to_message?.text) : null;
+    if (repliedCode) {
+      if (!this.deps.question?.(repliedCode)) return this.send(chatId, "That question isn't waiting any more, so your reply wasn't used. Send it again (not as a reply) to start a new task.");
+      return void (await this.answer(chatId, repliedCode, text));
+    }
     let agent = "auto";
     if (text.startsWith("/")) {
       const [cmdRaw, ...rest] = text.slice(1).split(/\s+/);
@@ -117,8 +241,22 @@ export class TelegramBot {
       if (cmd === "start" || cmd === "help") {
         return this.send(
           chatId,
-          `Send any task and it is routed automatically. Pick an agent with /<agent> <task>: ${AGENT_KEYS.map((k) => "/" + k).join(" ")}. /status shows the queue; /approvals lists actions waiting for your OK (/approve <code>, /deny <code>).`,
+          `Send any task and it is routed automatically. Pick an agent with /<agent> <task>: ${AGENT_KEYS.map((k) => "/" + k).join(" ")}. /status shows the queue; /approvals lists actions waiting for your OK (/approve <code>, /deny <code>). /questions lists agents' questions: tap an option, reply to the question, or /answer <code> <your answer> (/dismiss <code> drops one).`,
         );
+      }
+      if (cmd === "questions") return this.send(chatId, this.deps.questionsText?.() || "No questions are waiting.");
+      if (cmd === "answer" || cmd === "dismiss") {
+        const code = (rest[0] ?? "").toLowerCase();
+        const answer = rest.slice(1).join(" ").trim();
+        // Never falls through to a new task, however it's written
+        if (!/^[a-f0-9]{6}$/.test(code) || (cmd === "answer" && !answer))
+          return this.send(chatId, cmd === "answer" ? "Use /answer <code> <your answer>; /questions lists what's waiting." : "Use /dismiss <code>; /questions lists what's waiting.");
+        if (cmd === "dismiss") {
+          const ok = this.deps.dismissQuestion?.(code) ?? false;
+          this.deps.log("question", `${code}: ${ok ? "dismissed" : "not open"}`);
+          return this.send(chatId, ok ? `Dismissed (${code}).` : "That question isn't waiting any more.");
+        }
+        return void (await this.answer(chatId, code, answer));
       }
       if (cmd === "status") return this.send(chatId, this.deps.queueText());
       if (cmd === "approvals") return this.send(chatId, this.deps.pendingText?.() || "Nothing is waiting for approval.");
@@ -142,7 +280,7 @@ export class TelegramBot {
     while (!this.stopped) {
       try {
         const data = await this.call("getUpdates", { offset: this.offset, timeout: 30, allowed_updates: ["message", "callback_query"] });
-        const updates = (Array.isArray(data.result) ? data.result : []) as { update_id: number; message?: { chat?: { id?: number }; text?: string }; callback_query?: CallbackQuery }[];
+        const updates = (Array.isArray(data.result) ? data.result : []) as { update_id: number; message?: IncomingMessage; callback_query?: CallbackQuery }[];
         for (const u of updates) {
           this.offset = u.update_id + 1;
           if (u.message) await this.handle(u.message);
