@@ -977,6 +977,11 @@ chat (or the first allowed chat for cards started elsewhere) once the card's ans
 - Cards started from Telegram send their new answer back to the chat; others show it on the
   dashboard.
 
+**When the queue is full.** An answer is never lost: if the queue is full when you answer, it's
+kept and goes back to the card as soon as there's room (checked whenever the queue moves, every
+30 seconds, and after a restart). You're told so, and the Inbox lists it under **Answered, on
+the way to the card** until it's there.
+
 Code: `src/hq/inbox.ts` (questions), `src/hq/plans.ts` (plan blocks and edits, shared with
 the dashboard), `ui/src/components/InboxPage.tsx`, `ui/src/components/PlanReview.tsx`.
 

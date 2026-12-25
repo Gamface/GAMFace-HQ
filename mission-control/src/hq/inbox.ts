@@ -140,6 +140,11 @@ export class QuestionStore {
     return this.rows("SELECT data FROM questions WHERE status = 'answered' AND task_id = ? ORDER BY at", taskId).filter((q) => !q.delivered);
   }
 
+  /** Answered questions not yet back on their card, oldest first, from every card. */
+  allUndelivered(): Question[] {
+    return this.rows("SELECT data FROM questions WHERE status = 'answered' ORDER BY at").filter((q) => !q.delivered);
+  }
+
   markDelivered(ids: string[]) {
     for (const id of ids) {
       const q = this.get(id);
