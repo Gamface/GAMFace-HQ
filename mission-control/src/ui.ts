@@ -48,6 +48,7 @@ import {
   vaultNotes,
   withLiveContext,
 } from "./hq/team";
+import { VaultStats } from "./hq/vault-stats";
 import { TelegramBot } from "./hq/telegram";
 import { carriedPrivate, hasPrivate, privateBlock, resolvePrivate, sanitize, splitPrivate } from "./hq/privacy";
 import { Uploads } from "./hq/uploads";
@@ -85,7 +86,7 @@ import { Changes, rootLabel } from "./hq/changes";
 import type { Root } from "./hq/changes";
 import { Workspace, extractFileOps, namedWorkspace, workspaceBlock } from "./hq/workspace";
 import type { PinnedElement } from "./hq/browser";
-import { readFileSync as readFileSyncFs, readdirSync as readdirSyncFs, statSync as statSyncFs } from "node:fs";
+import { readFileSync as readFileSyncFs } from "node:fs";
 import type { Asset, Brand } from "./hq/assets";
 import { upcoming, parseSchedule, validTimeZone } from "./hq/schedule";
 
@@ -2408,39 +2409,8 @@ app.get("/health", async (_req: Request, res: Response) => {
 // GPU and queue state for the Mission Control system tile
 // The graphics card's memory, for the dashboard's VRAM bar
 const GPU_VRAM_GB = Number(process.env.GPU_VRAM_GB) || 16;
-// How many notes the vault holds and when one last changed (counted at most every 30 s)
-let vaultCache: { at: number; notes: number; lastChange: number } | null = null;
-function vaultStats(): { notes: number; lastChange: number } | null {
-  if (!OBSIDIAN_VAULT) return null;
-  if (vaultCache && Date.now() - vaultCache.at < 30_000) return vaultCache;
-  let notes = 0;
-  let lastChange = 0;
-  const walk = (dir: string, depth: number) => {
-    if (depth > 6 || notes > 20_000) return;
-    let entries: import("node:fs").Dirent[];
-    try {
-      entries = readdirSyncFs(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const e of entries) {
-      if (e.name.startsWith(".")) continue;
-      const full = path.join(dir, e.name);
-      if (e.isDirectory()) walk(full, depth + 1);
-      else if (e.isFile() && e.name.endsWith(".md")) {
-        notes++;
-        try {
-          lastChange = Math.max(lastChange, statSyncFs(full).mtimeMs);
-        } catch {
-          /* gone */
-        }
-      }
-    }
-  };
-  walk(OBSIDIAN_VAULT, 0);
-  vaultCache = { at: Date.now(), notes, lastChange };
-  return vaultCache;
-}
+// Counted in the background, 5 minutes apart
+const vaultStats = new VaultStats(OBSIDIAN_VAULT);
 
 app.get("/api/system", async (_req: Request, res: Response) => {
   const queueInfo = {
@@ -2458,7 +2428,7 @@ app.get("/api/system", async (_req: Request, res: Response) => {
     lastModel: lastModelRef,
     notices: notices.list().length,
     speed: gateway.lastSpeed,
-    vault: vaultStats(),
+    vault: vaultStats.snapshot(),
     agents: Object.fromEntries(AGENT_KEYS.map((a) => [a, { model: models.resolve(a).ref, localOnly: models.settings().roles[a].localOnly }])),
   };
   const model = models.resolve("planner").ref;

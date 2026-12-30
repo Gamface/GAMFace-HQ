@@ -1,10 +1,10 @@
 // Brain pieces that need no database: vault notes → canon docs.   npm test
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { parseFrontmatter, readVaultCanon, toCanonNote } from "../src/brain/canon-sync";
+import { parseFrontmatter, readVaultCanon, syncVaultCanon, toCanonNote } from "../src/brain/canon-sync";
 
 test("frontmatter is split from the body", () => {
   const { meta, body } = parseFrontmatter("---\ntitle: \"Company profile\"\ncloud: yes\n---\n# Heading\n\nText");
@@ -28,7 +28,7 @@ test("vault notes are private unless their frontmatter says cloud: true", () => 
   assert.equal(shared.content, "Use TypeScript.");
 });
 
-test("the vault reader takes HQ/ notes and skips agent output folders", () => {
+test("the vault reader takes HQ/ notes and skips agent output folders", async () => {
   const vault = mkdtempSync(path.join(tmpdir(), "vault-"));
   mkdirSync(path.join(vault, "HQ", "agents"), { recursive: true });
   mkdirSync(path.join(vault, "HQ", "inbox"), { recursive: true });
@@ -40,7 +40,21 @@ test("the vault reader takes HQ/ notes and skips agent output folders", () => {
   writeFileSync(path.join(vault, "HQ", "routines", "daily.md"), "routine output");
   writeFileSync(path.join(vault, "HQ", "picture.png"), "x");
   writeFileSync(path.join(vault, "Personal", "diary.md"), "not HQ");
-  const { notes } = readVaultCanon(vault);
+  const { notes } = (await readVaultCanon(vault))!;
   assert.deepEqual(notes.map((n) => n.sourcePath).sort(), ["HQ/agents/planner.md", "HQ/shared.md"]);
-  assert.deepEqual(readVaultCanon(path.join(vault, "missing")).notes, []);
+  assert.equal(await readVaultCanon(path.join(vault, "missing")), null);
+});
+
+test("a vault that is away or fails halfway never touches the brain's documents", async () => {
+  const queries: string[] = [];
+  const db = { query: async (sql: string) => (queries.push(sql), { rows: [] }) } as unknown as Parameters<typeof syncVaultCanon>[0];
+  const vault = mkdtempSync(path.join(tmpdir(), "vault-"));
+  const r = await syncVaultCanon(db, "ws", vault);
+  assert.match(r.skipped[0], /nothing synced/);
+  // One note reads fine, the next can't be read
+  mkdirSync(path.join(vault, "HQ"));
+  writeFileSync(path.join(vault, "HQ", "a.md"), "# A");
+  symlinkSync(path.join(vault, "nowhere.md"), path.join(vault, "HQ", "b.md"));
+  await assert.rejects(syncVaultCanon(db, "ws", vault));
+  assert.deepEqual(queries, []);
 });

@@ -12,7 +12,7 @@
 //   ---
 
 import { createHash } from "crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "fs";
+import { readdir, readFile, stat } from "fs/promises";
 import path from "path";
 import type { Db } from "./db";
 
@@ -38,14 +38,14 @@ export interface SyncResult {
   skipped: string[];
 }
 
-function walk(dir: string, root: string, out: string[]) {
-  for (const name of readdirSync(dir).sort()) {
+async function walk(dir: string, root: string, out: string[]): Promise<void> {
+  for (const name of (await readdir(dir)).sort()) {
     if (name.startsWith(".")) continue;
     const full = path.join(dir, name);
-    const st = statSync(full);
+    const st = await stat(full);
     if (st.isDirectory()) {
       if (path.relative(root, full).split(path.sep).length === 1 && SKIP_DIRS.has(name.toLowerCase())) continue;
-      walk(full, root, out);
+      await walk(full, root, out);
     } else if (name.toLowerCase().endsWith(".md")) out.push(full);
   }
 }
@@ -84,12 +84,21 @@ export function toCanonNote(sourcePath: string, raw: string): CanonNote {
   };
 }
 
-/** Reads every note under <vault>/HQ (except inbox/ and routines/). */
-export function readVaultCanon(vault: string): { notes: CanonNote[]; skipped: string[] } {
+/**
+ * Reads every note under <vault>/HQ (except inbox/ and routines/), or null if there is no HQ folder.
+ * Any other read error throws: a drive that drops out halfway must not look like deleted notes.
+ * Reads one file at a time, without blocking, because the vault can be on a slow network drive.
+ */
+export async function readVaultCanon(vault: string): Promise<{ notes: CanonNote[]; skipped: string[] } | null> {
+  if (!vault) return null;
   const root = path.join(vault, "HQ");
-  if (!vault || !existsSync(root)) return { notes: [], skipped: [] };
+  try {
+    await stat(root);
+  } catch {
+    return null;
+  }
   const files: string[] = [];
-  walk(root, root, files);
+  await walk(root, root, files);
   const notes: CanonNote[] = [];
   const skipped: string[] = [];
   for (const file of files) {
@@ -98,11 +107,11 @@ export function readVaultCanon(vault: string): { notes: CanonNote[]; skipped: st
       skipped.push(`${rel} (more than ${MAX_FILES} notes)`);
       continue;
     }
-    if (statSync(file).size > MAX_BYTES) {
+    if ((await stat(file)).size > MAX_BYTES) {
       skipped.push(`${rel} (larger than ${MAX_BYTES / 1000} KB)`);
       continue;
     }
-    notes.push(toCanonNote(rel, readFileSync(file, "utf8")));
+    notes.push(toCanonNote(rel, await readFile(file, "utf8")));
   }
   return { notes, skipped };
 }
@@ -110,8 +119,9 @@ export function readVaultCanon(vault: string): { notes: CanonNote[]; skipped: st
 /** Brings the brain's vault canon docs in line with the vault. Workspace-wide (every department sees them). */
 export async function syncVaultCanon(db: Db, workspaceId: string, vault: string): Promise<SyncResult> {
   // A vault without its HQ folder is a NAS share that did not mount: change nothing
-  if (!existsSync(path.join(vault, "HQ"))) return { added: 0, updated: 0, removed: 0, unchanged: 0, skipped: [`${vault} has no HQ folder (not mounted?): nothing synced`] };
-  const { notes, skipped } = readVaultCanon(vault);
+  const read = await readVaultCanon(vault);
+  if (!read) return { added: 0, updated: 0, removed: 0, unchanged: 0, skipped: [`${vault} has no HQ folder (not mounted?): nothing synced`] };
+  const { notes, skipped } = read;
   const result: SyncResult = { added: 0, updated: 0, removed: 0, unchanged: 0, skipped };
   for (const n of notes) {
     const { rows } = await db.query<{ inserted: boolean }>(
