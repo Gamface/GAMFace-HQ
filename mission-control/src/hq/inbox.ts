@@ -140,6 +140,11 @@ export class QuestionStore {
     return this.rows("SELECT data FROM questions WHERE status = 'answered' AND task_id = ? ORDER BY at", taskId).filter((q) => !q.delivered);
   }
 
+  /** Answered questions not yet back on their card, oldest first, from every card. */
+  allUndelivered(): Question[] {
+    return this.rows("SELECT data FROM questions WHERE status = 'answered' ORDER BY at").filter((q) => !q.delivered);
+  }
+
   markDelivered(ids: string[]) {
     for (const id of ids) {
       const q = this.get(id);
@@ -151,6 +156,21 @@ export class QuestionStore {
   recent(limit = 20): Question[] {
     return this.rows("SELECT data FROM questions WHERE status != 'open' ORDER BY at DESC LIMIT ?", limit);
   }
+}
+
+/** How an answer names the questions it left in the Inbox (one line each). */
+export const INBOX_LINE = "❓ Waiting in your Inbox: ";
+
+/**
+ * An answer without its "waiting in your Inbox" lines, for Telegram: there each question
+ * comes as its own message with buttons, and a reply to this copy couldn't answer it.
+ */
+export function withoutInboxLines(text: string): string {
+  return text
+    .split("\n")
+    .filter((line) => !line.startsWith(INBOX_LINE))
+    .join("\n")
+    .trim();
 }
 
 /** The reply a card gets with your answers. */

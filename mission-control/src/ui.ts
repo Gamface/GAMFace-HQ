@@ -67,7 +67,8 @@ import { DOC_ID, DocCache, cleanName, extractPdf, partsOf, pdfPageCount, withPag
 import type { PdfText } from "./hq/docs";
 import { Scheduler } from "./hq/scheduler";
 import { ApprovalCenter, ApprovalPolicySchema } from "./hq/approvals";
-import { ASK_RULES, QuestionStore, answerMessage, parseAsks, readyToDeliver } from "./hq/inbox";
+import { ASK_RULES, INBOX_LINE, QuestionStore, answerMessage, parseAsks, readyToDeliver, withoutInboxLines } from "./hq/inbox";
+import type { Question } from "./hq/inbox";
 import { PLAN_RULES, cleanAnnotations, applyAnnotations, reviewMessage } from "./hq/plans";
 import type { ActionRequest, Approval } from "./hq/approvals";
 import { PROFILE_NAME, Profiles } from "./hq/profiles";
@@ -404,6 +405,23 @@ setInterval(() => {
 }, 60_000).unref();
 
 /** Sends a waiting request to Telegram, with buttons. */
+/** Sends a card's new Inbox questions to Telegram, with a button per option. */
+function notifyQuestions(task: Task, asked: Question[]) {
+  if (!telegram) return;
+  const chat = task.chatId ?? [...TELEGRAM_ALLOWED][0];
+  if (!chat) return;
+  // Only the ones still open: one may have been answered on the dashboard meanwhile
+  const open = new Set(questions.open(task.id).map((q) => q.id));
+  for (const q of asked.filter((x) => open.has(x.id))) {
+    const who = TEAM[q.agent as AgentTarget]?.name ?? q.agent;
+    // The options in full: button labels are cut short. Not numbered, since typed numbers are taken as written.
+    const choices = q.options.length ? `\n\nOptions:\n${q.options.map((o) => `• ${o}`).join("\n")}` : "";
+    const how = q.options.length ? "Tap an option, or reply to this message with your own answer." : "Reply to this message with your answer.";
+    const text = `❓ ${who} asks (card: ${q.taskTitle}):\n${q.question}${choices}\n\n${how}\nOr /answer ${q.code} <your answer> · /dismiss ${q.code}`;
+    telegram.sendQuestion(chat, text, q.code, q.options).catch((e) => hive.log("telegram", "error", `question ${q.code} not sent: ${String(e)}`, task.id));
+  }
+}
+
 function notifyApproval(a: Approval) {
   if (!telegram) return;
   const t = tasks.get(a.taskId);
@@ -1158,6 +1176,8 @@ async function runTask(task: Task) {
     if (useTeam) hive.log(agent, event, hiveSummary(task, event, summary), task.id);
   };
   let openSub: Task | null = null;
+  // Questions this run posted to the Inbox, sent to Telegram once it's done
+  let askedNow: Question[] = [];
 
   try {
     // A reply to a finished card continues its conversation: the current round answers
@@ -1566,7 +1586,8 @@ async function runTask(task: Task) {
     if (fromAnswer.asks.length) {
       task.answer = fromAnswer.text;
       const posted = questions.post({ id: task.id, title: task.title || task.prompt.slice(0, 80), agent: lead }, fromAnswer.asks);
-      task.answer += `\n\n${posted.map((q) => `❓ Waiting in your Inbox: ${q.question}${q.options.length ? ` (${q.options.join(" / ")})` : ""}`).join("\n")}`;
+      askedNow = posted;
+      task.answer += `\n\n${posted.map((q) => `${INBOX_LINE}${q.question}${q.options.length ? ` (${q.options.join(" / ")})` : ""}`).join("\n")}`;
       for (const q of posted) log(lead, "question", q.question);
     }
     if (planning) {
@@ -1648,6 +1669,8 @@ async function runTask(task: Task) {
     task.activeAgent = undefined;
     store.save(task);
     notifyDone(task);
+    // This run's questions go to Telegram after its answer (the bot sends in order)
+    if (askedNow.length) notifyQuestions(task, askedNow);
     // Answers you gave while it was running go back to it now
     deliverAnswers(task);
   }
@@ -1658,6 +1681,8 @@ async function runTask(task: Task) {
 // next task is picked by priority, board order and dependencies, preferring
 // one that uses the model already loaded (see pickNext).
 async function pump() {
+  // A slot may have opened for answers that found the queue full
+  retryAnswers();
   if (runningTaskId || backgroundBusy) return;
   const task = pickNext(tasks, { lastModel: lastModelRef, modelOf: plannedModel, maxWaitMs: MODEL_GROUP_MAX_WAIT_MS });
   if (!task) return runBackgroundJob();
@@ -1951,6 +1976,7 @@ function cancel(taskId: string | undefined, res: Response) {
     task.finishedAt = Date.now();
     emit(task, "canceled", "[Removed from queue]");
     notifyDone(task);
+    void pump(); // its slot may let a waiting answer through
   } else {
     task.abortReason = "user";
     task.controller?.abort();
@@ -2370,7 +2396,8 @@ function notifyDone(task: Task) {
   if (!telegram || task.source !== "telegram" || !task.chatId) return;
   const text =
     task.status === "complete"
-      ? task.answer || "(no answer)"
+      ? // Its questions follow as their own messages, with buttons
+        withoutInboxLines(task.answer ?? "") || "(no answer)"
       : task.status === "error"
         ? `Task failed: ${task.error}`
         : "Task canceled.";
@@ -2389,6 +2416,32 @@ if (TELEGRAM_BOT_TOKEN) {
     },
     log: (event, summary) => hive.log("telegram", event, summary),
     decide: (code, approve, scope) => approvals.decide(code, approve, "telegram", scope),
+    question: (code) => {
+      const q = questions.get(code);
+      return q && q.status === "open" && tasks.has(q.taskId) ? { question: q.question, options: q.options } : undefined;
+    },
+    answerQuestion: (code, answer) => {
+      const out = answerQuestion(code, { answer });
+      if (!out.ok) return { ok: false, message: out.error.endsWith("more") ? `${out.error}.` : `Not answered: ${out.error}.` };
+      const said = `Answered “${out.question.question.slice(0, 200)}”: ${answer.slice(0, 200)}.`;
+      if (!out.delivered) return { ok: true, message: `${said} ${out.reason}.` };
+      // Cards started here report back here; the others show their result on the dashboard
+      const where = out.task?.source === "telegram" && out.task.chatId ? "Its new answer will come here." : "Its new answer will be on the dashboard.";
+      return { ok: true, message: `${said} The card is running again. ${where}` };
+    },
+    dismissQuestion: (code) => {
+      const q = questions.get(code);
+      if (!q || !questions.dismiss(q.id)) return false;
+      const task = tasks.get(q.taskId);
+      if (task) deliverAnswers(task);
+      return true;
+    },
+    questionsText: () =>
+      questions
+        .open()
+        .filter((q) => tasks.has(q.taskId))
+        .map((q) => `${q.code}: ${q.question}${q.options.length ? ` (${q.options.join(" / ")})` : ""} (card: ${q.taskTitle})`)
+        .join("\n"),
     pendingText: () => approvals.pending().map((a) => `${a.code}: ${describeAction(a)}${a.risk === "high" ? " ⚠" : ""} (card: ${a.taskTitle})`).join("\n"),
   });
   telegram.start();
@@ -4014,17 +4067,46 @@ app.get("/api/search", (req, res) => {
  * Sends a card the answers it's been waiting for, once it's finished and every question
  * it asked is answered or dismissed. Returns why not when it can't go yet.
  */
-function deliverAnswers(task: Task): string | null {
+function deliverAnswers(task: Task, retrying = false): string | null {
   const ready = readyToDeliver(questions, task.id, TERMINAL_STATUSES.includes(task.status));
   if (!ready.length) return null;
   const err = replyTo(task, { message: answerMessage(ready), targetAgent: "same" });
   if (err) {
-    hive.log("inbox", "not sent", `${err} (the answer waits on the card)`, task.id);
+    // Logged once; the retries below try again without repeating it
+    if (!retrying) hive.log("inbox", "not sent yet", `${err}; it goes back once it can`, task.id);
     return err;
   }
   questions.markDelivered(ready.map((q) => q.id));
   hive.log("inbox", "answered", ready.map((q) => `${q.question} → ${q.answer}`).join("; "), task.id);
   return null;
+}
+
+/**
+ * Answers that couldn't go back to their card yet (the queue was full), sent oldest first
+ * as soon as there's room. Runs on every queue pump and every 30 seconds, and after a
+ * restart, since undelivered answers are kept in the database.
+ */
+let retryingAnswers = false;
+function retryAnswers() {
+  // Delivering wakes the queue, which would call this again: one pass at a time
+  if (retryingAnswers) return;
+  retryingAnswers = true;
+  try {
+    const cards = [...new Set(questions.allUndelivered().map((q) => q.taskId))];
+    for (const id of cards) {
+      if (store.queuedCount() >= MAX_QUEUE) return;
+      const task = tasks.get(id);
+      if (task) deliverAnswers(task, true);
+    }
+  } finally {
+    retryingAnswers = false;
+  }
+}
+setInterval(retryAnswers, 30_000).unref?.();
+
+/** Why an answer didn't go back to its card yet, in words for you. */
+function notSentReason(err: string): string {
+  return err.startsWith("Queue is full") ? "The queue is full, so it goes back to the card as soon as there's room" : err;
 }
 
 const INBOX_FINISHED_MS = 3 * 24 * 60 * 60_000;
@@ -4060,26 +4142,59 @@ app.get("/api/inbox", (_req, res) => {
     finished,
     approvals: approvals.pending().length,
     answered: questions.recent(10),
+    // Answered, but not back on their card yet (it's busy, or the queue is full)
+    sending: questions
+      .allUndelivered()
+      .filter((q) => tasks.has(q.taskId))
+      .map((q) => ({
+        ...q,
+        taskStatus: tasks.get(q.taskId)?.status,
+        waitingOnOther: questions.open(q.taskId).length > 0,
+        queueFull: store.queuedCount() >= MAX_QUEUE,
+      })),
     count: waitingOnYou,
   });
 });
 
-app.post("/api/inbox/questions/:id", requireToken, (req, res) => {
-  const parsed = QuestionAnswerSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: "An answer is needed" });
-  const q = questions.answer(String(req.params.id), parsed.data.answer, parsed.data.note);
-  if (!q) return res.status(409).json({ error: "That question isn't waiting any more" });
+/**
+ * Your answer to a question, from the dashboard or Telegram: recorded, then sent back to
+ * its card when the card can take it. Says why it didn't go yet when it couldn't.
+ */
+function answerQuestion(
+  idOrCode: string,
+  input: unknown,
+): { status: 200; ok: true; delivered: boolean; reason?: string; question: Question; task?: Task } | { status: 400 | 409; ok: false; error: string } {
+  const parsed = QuestionAnswerSchema.safeParse(input);
+  if (!parsed.success) {
+    const long = typeof (input as { answer?: unknown })?.answer === "string" && ((input as { answer: string }).answer.length > 1000);
+    return { status: 400, ok: false, error: long ? "That answer is too long (1000 characters at most)" : "An answer is needed" };
+  }
+  const q = questions.answer(idOrCode, parsed.data.answer, parsed.data.note);
+  if (!q) return { status: 409, ok: false, error: "That question isn't waiting any more" };
   const task = tasks.get(q.taskId);
-  if (!task) return res.json({ ok: true, delivered: false, reason: "The card is no longer on the board" });
+  if (!task) return { status: 200, ok: true, delivered: false, reason: "The card is no longer on the board", question: q };
   const err = deliverAnswers(task);
   const delivered = !questions.undelivered(task.id).length;
-  res.json({
+  return {
+    status: 200,
     ok: true,
     delivered,
+    question: q,
+    task,
     reason: delivered
       ? undefined
-      : err ?? (TERMINAL_STATUSES.includes(task.status) ? "It goes back once you answer the card's other question" : "The card is busy; it gets your answer as soon as it finishes"),
-  });
+      : err
+        ? notSentReason(err)
+        : TERMINAL_STATUSES.includes(task.status)
+          ? "It goes back once you answer the card's other question"
+          : "The card is busy; it gets your answer as soon as it finishes",
+  };
+}
+
+app.post("/api/inbox/questions/:id", requireToken, (req, res) => {
+  const out = answerQuestion(String(req.params.id), req.body);
+  if (!out.ok) return res.status(out.status).json({ error: out.error });
+  res.json({ ok: true, delivered: out.delivered, reason: out.reason });
 });
 
 app.post("/api/inbox/questions/:id/dismiss", requireToken, (req, res) => {
