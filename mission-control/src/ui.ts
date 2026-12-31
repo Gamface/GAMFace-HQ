@@ -3534,7 +3534,8 @@ const STUDIO_ROUTES: { method: string; path: RegExp }[] = [
   { method: "POST", path: /^\/(media|audiobook\/preview|songs\/import|pictures|pictures\/(import|text|svg|preview|composite|convert|finish|palette))$/ },
   { method: "DELETE", path: /^\/(outputs|pictures)\/[A-Za-z0-9._/%-]+$/ },
   { method: "GET", path: /^\/(songs|jobs)\/[a-f0-9]{12}$/ },
-  { method: "GET", path: /^\/files\/[A-Za-z0-9._/-]+$/ },
+  // Audiobook chapters and explainers have spaces in their names, so %20 and the like are let through
+  { method: "GET", path: /^\/files\/(?:[A-Za-z0-9._/-]|%[0-9A-Fa-f]{2})+$/ },
   { method: "POST", path: /^\/(songs|jobs)$/ },
   { method: "POST", path: /^\/jobs\/[a-f0-9]{12}\/(cancel|retry)$/ },
   { method: "DELETE", path: /^\/songs\/[a-f0-9]{12}$/ },
@@ -3591,7 +3592,7 @@ app.post("/api/studio/lyrics", requireToken, async (req: Request, res: Response)
 
 app.use("/api/studio", async (req: Request, res: Response) => {
   const [sub, query = ""] = (req.url ?? "/").split("?");
-  if (!STUDIO_ROUTES.some((r) => r.method === req.method && r.path.test(sub)) || sub.includes("..")) return res.status(404).json({ error: "Not found" });
+  if (!STUDIO_ROUTES.some((r) => r.method === req.method && r.path.test(sub)) || /\.\.|%2e|%2f|%5c|%00/i.test(sub)) return res.status(404).json({ error: "Not found" });
   if (!STUDIO_URL) return res.status(503).json({ error: "The music studio isn't set up (STUDIO_URL); start it with docker compose" });
   if (req.method !== "GET" && HARNESS_TOKEN && req.headers.authorization !== `Bearer ${HARNESS_TOKEN}`) return res.status(401).json({ error: "Missing or invalid bearer token" });
   const isFile = sub.startsWith("/files/");

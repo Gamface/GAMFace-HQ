@@ -175,7 +175,9 @@ class Handler(BaseHTTPRequestHandler):
                 q = parse_qs(urlparse(self.path).query).get("q", [""])[0][:200]
                 return self.send(200, {"files": imports.find(q)})
             if len(p) >= 2 and p[0] == "files":
-                return self.file("/".join(p[1:]))
+                from urllib.parse import unquote
+
+                return self.file(unquote("/".join(p[1:])))
             return self.send(404, {"error": "Not found"})
         except ValueError as e:
             return self.send(400, {"error": str(e)})
