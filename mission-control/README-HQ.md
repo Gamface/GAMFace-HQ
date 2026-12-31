@@ -352,6 +352,50 @@ API (through the harness): `GET /api/studio/health|songs|jobs|outputs`, `GET /ap
 `DELETE /api/studio/outputs/<path>` (to the trash),
 `POST /api/studio/jobs/:id/cancel`, `GET /api/studio/files/<path>` (`?download=1`).
 
+### Marketing packs and clips
+
+**Studio → 📣 Marketing** turns a talk, a podcast or an article into show notes (with YouTube
+chapters), posts, hooks, an email, a blog post, a search listing, quote cards and short captioned
+clips. From ods-Jarvis's Repurpose and clip cutter, reshaped for a small local model.
+
+| From | How its words are read | Clips |
+|---|---|---|
+| A **YouTube** link | Whisper listens to it (about 2 minutes for an hour of video); untick that, or use a video that isn't in English, and it reads the captions instead | Yes |
+| An uploaded **recording** (audio or video, up to 200 MB and 3 hours) | Whisper, in pieces cut where it's quiet | Yes |
+| A **web page**, public Google Doc, **PDF**, **Word** file or pasted **text** | As for books | No |
+
+Only use videos and recordings that are yours or that you have permission to reuse. The voice
+service's Whisper is `base.en`: recordings and clip captions work in English.
+
+- **Written in steps:** the Writer's model reads the source a few pages at a time, then writes
+  one part per call, between cards like a book. About 5 minutes for an hour's talk with
+  `qwen3:14b`. Pause it, or restart Mission Control, and it carries on where it was.
+- **What the model can't get wrong,** because code does it: quotes are looked up word for word
+  in the source and dropped if nobody said them (only "um", "uh" and "you know" may go); times
+  come from the recording; links that aren't yours or the source's are taken out; posts over a
+  platform's limit are shortened; figures that aren't in the source are listed for you to check.
+- **What it can:** it may still misread what was meant, or repeat a name that was misheard (list the
+  ones that matter under **Names and terms to spell right**).
+  These are drafts, so read them against the source. Change anything on the page, or have a part
+  written again. **Nothing is ever posted for you.**
+- **Clips:** change the times, titles and headlines, then **Cut**. Only that stretch of a YouTube
+  video is downloaded. Each clip is moved to the nearest sentence edges and rendered in 9:16,
+  1:1 or 16:9 over a blurred fill (sound alone gets a waveform), with animated captions, the
+  headline, an `.srt` and even loudness: about a minute each, 3 to 90 seconds long. They're in
+  `data/studio/outputs/clips`.
+- **Download everything** is a ZIP of text files, the quote cards that have been made and a
+  `clips.csv`. Videos download from their clip.
+- **Jarvis:** *"make a marketing pack from <link>"*, *"read me the LinkedIn post"*, *"cut clips 1
+  and 3"* (`packs.list_packs`, `make_pack`, `read_pack`, `cut_clips`; starting work asks first).
+
+Packs are kept in `data/packs`. YouTube changes often: if its videos stop working, raise the
+number on the `yt-dlp` line in `studio/Dockerfile` and run `docker compose up -d --build studio`.
+
+API: `GET /api/packs`, `GET|PATCH|DELETE /api/packs/:id`, `POST /api/packs {source, title, speaker,
+audience, names, cta, website, platforms}` (`source` is `{kind: "url", url, listen}`, `{kind: "media",
+path}`, or a book source), `POST /api/packs/:id/redo {part}`, `/clips {clips, aspects, captions,
+hook}` and `/cards`, `GET /api/packs/:id/export/zip|md`.
+
 ## Codex: coding jobs on your ChatGPT subscription
 
 The **`codex` container** runs OpenAI's Codex CLI, signed in with your ChatGPT account, so
