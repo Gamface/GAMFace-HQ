@@ -320,6 +320,12 @@ cut-outs are saved in the project's `characters/` folder. In chat, "make a carto
 goes to the Tools agent (`studio.make_character_video`, asks first) instead of Remotion. The code
 is ods-Jarvis's (commit 921d0f1); reading the script for who is where is HQ's.
 
+**Whiteboard drawing.** With the **whiteboard** and **pencil sketch** looks, each picture is drawn
+on screen by a hand with a marker: the lines first (up to 6 s, or 75% of the scene if that's
+shorter), then shading and colour fade in and the finished picture holds. Characters are drawn with
+their scene; text slides and video clips stay still. For another look, send `motion: "draw"` in the
+API job; `motion: "still"` turns the drawing off. The code is ods-Jarvis's (commit fbf69e0).
+
 What changed from gamface-S8:
 
 | On the laptop | In HQ |

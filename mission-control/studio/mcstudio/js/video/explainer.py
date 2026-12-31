@@ -25,6 +25,7 @@ from ..jobqueue import handler
 from . import caption_styles as cst
 from . import captions as cap
 from . import characters as chars
+from . import drawon
 from . import styles as stl
 from . import graphics as gfx
 from .common import AUDIO_EXT, FPS, IMAGE_EXT, VIDEO_EXT, probe, render, size_of, vout
@@ -559,12 +560,19 @@ def build(title: str, progress=lambda step, frac=None: None) -> str:
             used.add(img.name)
             src = img
         motion = stl.scene_motion(motion_set, i, s.get("motion"))
-        ck = _key("clip", vk, f, aspect, motion, transition)
+        if motion == "draw" and (kind != "pic" and not (kind == "file" and src.suffix.lower() in IMAGE_EXT)):
+            motion = "still"                 # text slides and video clips aren't drawn
+        ck = _key("clip", vk, f, aspect, motion, transition, "draw-v3" if motion == "draw" else "")
         clip = cache / f"clip-{ck}.mp4"
         if not clip.exists():
-            _clip(src, clip, (w, h), f, motion, transition)
+            if motion == "draw":
+                drawon.draw_clip(src, clip, (w, h), f, transition, cache)
+            else:
+                _clip(src, clip, (w, h), f, motion, transition)
         audio = _scene_audio(vp, cache / f"track-{_key(vp.name, f)}.wav", f)
         used.update({clip.name, audio.name, *([src.name] if kind == "pic" else [])})
+        if motion == "draw":
+            used.add(f"hand-{int(h * 0.42) // 2 * 2}.png")
         timeline.append((clip, audio, f, i, None, transition == "whoosh" and i > 0 and not s.get("chapter")))
 
     # 4. put it together

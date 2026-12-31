@@ -142,6 +142,19 @@ class PictureJobTests(unittest.TestCase):
         self.assertEqual(ed["8"]["inputs"]["channel"], "red")
         self.assertEqual(ed["11"]["inputs"]["denoise"], 0.9)
 
+    def test_model_lists_in_both_of_comfyuis_formats(self):
+        comfy = Comfy("http://unused")
+        for spec, files in (
+            ([["a.pth"], {}], ["a.pth"]),
+            ([["a.pth"]], ["a.pth"]),
+            (["COMBO", {"multiselect": False, "options": ["a.pth"]}], ["a.pth"]),
+            (["COMBO", {"multiselect": False, "options": []}], []),
+            (["COMBO"], []),
+        ):
+            comfy.node_info = lambda node, spec=spec: {"input": {"required": {"model_name": spec, "ckpt_name": spec}}}
+            self.assertEqual(comfy.options("UpscaleModelLoader", "model_name"), files, spec)
+            self.assertEqual(comfy.checkpoints(), files, spec)
+
     def test_upscale(self):
         j = self.run_job("upscale", picture=self.pic)
         self.assertEqual(j["status"], "done", j.get("error"))

@@ -77,17 +77,16 @@ class Comfy:
         return info.get(node)
 
     def checkpoints(self) -> list[str]:
-        info = self.node_info("CheckpointLoaderSimple") or {}
-        try:
-            return list(info["input"]["required"]["ckpt_name"][0])
-        except (KeyError, IndexError, TypeError):
-            return []
+        return self.options("CheckpointLoaderSimple", "ckpt_name")
 
     def options(self, node: str, field: str) -> list[str]:
-        """The files a loader node offers for one of its inputs."""
+        """The files a loader node offers for one of its inputs. ComfyUI describes them as
+        [[files], {...}] or, for its newer nodes, ["COMBO", {"options": [files]}]."""
         info = self.node_info(node) or {}
         try:
-            return list(info["input"]["required"][field][0])
+            spec = info["input"]["required"][field]
+            files = spec[0] if isinstance(spec[0], list) else spec[1]["options"]
+            return list(files) if isinstance(files, list) else []
         except (KeyError, IndexError, TypeError):
             return []
 
