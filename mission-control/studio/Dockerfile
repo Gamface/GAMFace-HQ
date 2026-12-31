@@ -24,6 +24,11 @@ RUN python -c "import torchaudio; torchaudio.pipelines.HDEMUCS_HIGH_MUSDB_PLUS.g
 # pypdf: text from PDFs for audiobooks (its own layer, so adding it keeps the cached ones above)
 RUN pip install --no-cache-dir "pypdf>=4,<6"
 
+# yt-dlp: captions and short stretches of YouTube videos for marketing packs. It needs a
+# JavaScript runtime (deno). YouTube changes often: if it stops working, rebuild without the
+# cache for this layer (raise the number)
+RUN echo 1 && pip install --no-cache-dir "yt-dlp[default]" deno
+
 COPY server.py ./
 COPY mcstudio ./mcstudio
 COPY tests ./tests
