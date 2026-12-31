@@ -23,7 +23,7 @@ const make = (extra: Record<string, unknown> = {}, from = passages()) => {
 };
 const READ = {
   summary: "A team put sensors in a harbour.",
-  points: ["The first sensor sank.", "The second lasted 14 months."],
+  points: [{ passage: "s1", text: "The first sensor sank." }, "The second lasted 14 months.", { passage: "s88", text: "Forty more are coming." }],
   quotes: [
     { passage: "s2", text: "Salt water eats cheap solder in about three weeks." },
     { passage: "s1", text: "They began checking our page before they checked the weather." },
@@ -36,12 +36,13 @@ const READ = {
     { passage: "s99", title: "Nowhere" },
   ],
   clips: [
-    { from: "s1", to: "s2", title: "It sank", hook: "Our first sensor sank" },
-    { from: "s2", to: "s6", title: "Too long", hook: "x" },
+    { from: "s1", to: "s2", title: "It sank" },
+    { from: "s2", to: "s6", title: "Too long" },
     { from: "s77", to: "s78", title: "Not there" },
   ],
 };
 const answers: Record<string, Record<string, unknown>> = {
+  "For each clip": { clips: [{ n: 1, title: "The first one sank", headline: "Our first sensor sank in minutes." }, { n: 9, headline: "Nobody" }] },
   "show notes": { title: "Forty sensors", summary: "How it went, and 90% of it failed.", description: "See https://spam.example/x and [insert link].", takeaways: ["Start small."], people: [], resources: [] },
   "opening lines": { hooks: ["Our first sensor sank.", "Our first sensor sank."] },
   "one post for each": { x: "x".repeat(200) + ". " + "y".repeat(200), linkedin: "It lasted 14 months." },
@@ -86,6 +87,9 @@ test("a pack is written step by step, and only what the source says gets in", as
   assert.deepEqual(p.draft.chapters, [{ time: 0, title: "The first sensor" }, { time: 60, title: "Trying again" }, { time: 120, title: "Build your own" }]);
   assert.equal(p.draft.clips.length, 1, "overlapping and unknown clips are left out");
   assert.deepEqual([p.draft.clips[0].start, p.draft.clips[0].end], [0, 58]);
+  assert.deepEqual([p.draft.clips[0].title, p.draft.clips[0].hook], ["The first one sank", "Our first sensor sank in minutes"]);
+  const posts = m.asked.find((t) => t.includes("one post for each"))!;
+  assert.ok(posts.includes("What was really said") && posts.includes("eats cheap solder"), "a post is written with the source's own words beside its point");
   assert.equal(p.draft.notes!.description, "See and https://harbour.example/join.", "unknown links go, blanks become the user's address");
   assert.ok(p.warnings.some((w) => w.includes("the show notes") && w.includes("90")), p.warnings.join());
   assert.deepEqual(p.draft.hooks, ["Our first sensor sank."]);
@@ -115,6 +119,16 @@ test("bad answers leave a part out; a model that's off pauses the pack", async (
   assert.ok(empty.paused, "nothing usable at all: it stops rather than write from nothing");
 });
 
+test("paused during its last step, a finished pack isn't left paused", async () => {
+  const p = make();
+  await run(p, model());
+  k.redo(p, "seo");
+  const s = k.nextStep(p)!;
+  p.paused = true;
+  await k.runStep(p, s, model(), new AbortController().signal);
+  assert.deepEqual([p.stage, p.paused], ["done", false]);
+});
+
 test("text without times gets no clips or chapters", async () => {
   const from = k.textPassages(SAID.join(" ") + "\n\n" + SAID.join(" "));
   assert.ok(from.every((x) => x.start === undefined && x.text.split(" ").length <= 110));
@@ -130,7 +144,7 @@ test("stretches cover every passage once, whatever the length", () => {
   assert.equal(cut.at(-1)![1], 400);
   cut.slice(1).forEach(([a], i) => assert.equal(a, cut[i][1]));
   const p = make({}, all);
-  p.found = p.found.map(() => ({ summary: "s".repeat(1400), points: ["p".repeat(300)], quotes: [], clips: [], chapters: [] }));
+  p.found = p.found.map(() => ({ summary: "s".repeat(1400), points: [{ text: "p".repeat(300) }], quotes: [], clips: [], chapters: [] }));
   assert.ok(k.digest(p, 9000).length < 9300);
 });
 
@@ -146,6 +160,8 @@ test("checks on figures, links and quote marks", () => {
   assert.deepEqual(k.unknownFigures("In 2019 it cost 1,200 and 45% failed; 3 sank #100days", "2019 1200"), ["45"]);
   assert.equal(k.cleanText("Go to [our page](https://a.com/x) or https://b.com.", "https://a.com", ""), "Go to our page (https://a.com/x) or");
   assert.equal(k.cleanText("Keep [Music] and (your ideas matter a great deal to every one of us here today)", "", ""), "Keep [Music] and (your ideas matter a great deal to every one of us here today)");
+  for (const s of ["Ana (company founder) agreed.", "It works (your mileage may vary).", "A guest (name withheld) spoke."]) assert.equal(k.cleanText(s, "", "https://a.com"), s);
+  assert.equal(k.cleanText("Join (link) or [Your Website] or (insert link here).", "", "https://a.com"), "Join https://a.com or https://a.com or https://a.com.");
   assert.equal(k.trimTo("One two three. Four five six", 20), "One two three.");
   assert.equal([...k.trimTo("word ".repeat(100), 50)].length <= 50, true);
   assert.equal(k.findQuote("the bottom of the harbour. Nobody had told us", passages())?.id, "s1", "a quote may run over into the next passage");
@@ -155,6 +171,9 @@ test("quotes are tidied, and whole sentences win over fragments", async () => {
   assert.equal(k.tidyQuote("we, uh, drove, you know, 60 % of it."), "We drove 60% of it.");
   assert.equal(k.tidyQuote("“As you know, it works.”"), "As you know, it works.");
   const from = passages();
+  const card = "We can train the neural net to, you know, to tell, you know, which part of the terrain so that it can accelerate the, you know, the planning algorithm.";
+  assert.equal(k.tidyQuote(card), "We can train the neural net to tell which part of the terrain so that it can accelerate the planning algorithm.");
+  assert.ok(k.findQuote(k.tidyQuote(card), [{ id: "s1", text: card }]), "found with the stammer gone");
   assert.ok(k.findQuote(k.tidyQuote("Nobody had told us that salt water, you know, eats cheap solder"), from), "still found in the source");
   const p = make({ names: "Enceladus" });
   const m = model();

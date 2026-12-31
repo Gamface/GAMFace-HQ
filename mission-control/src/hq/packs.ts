@@ -79,7 +79,7 @@ export interface Draft {
 /** What was found in one stretch of the source */
 interface Found {
   summary: string;
-  points: string[];
+  points: { text: string; passage?: string }[];
   quotes: Quote[];
   clips: Clip[];
   chapters: { time: number; title: string }[];
@@ -132,10 +132,10 @@ export interface Pack {
   failures?: number;
 }
 
-export type Part = "shownotes" | "hooks" | "posts0" | "posts1" | "posts2" | "email" | "blog" | "seo";
+export type Part = "clips" | "shownotes" | "hooks" | "posts0" | "posts1" | "posts2" | "email" | "blog" | "seo";
 export type PackStep = { kind: "read"; n: number } | { kind: "part"; part: Part };
-export const PARTS: Part[] = ["shownotes", "hooks", "posts0", "posts1", "posts2", "email", "blog", "seo"];
-const PART_LABEL: Record<Part, string> = { shownotes: "the show notes", hooks: "the hooks", posts0: "the short posts", posts1: "the longer posts", posts2: "the captions", email: "the email", blog: "the blog post", seo: "the search words" };
+export const PARTS: Part[] = ["clips", "shownotes", "hooks", "posts0", "posts1", "posts2", "email", "blog", "seo"];
+const PART_LABEL: Record<Part, string> = { clips: "the clips' headlines", shownotes: "the show notes", hooks: "the hooks", posts0: "the short posts", posts1: "the longer posts", posts2: "the captions", email: "the email", blog: "the blog post", seo: "the search words" };
 
 export interface PackModel {
   json(messages: ChatMessage[]): Promise<{ json: Record<string, unknown>; ref: string }>;
@@ -171,7 +171,7 @@ export function clock(t: number): string {
   return h ? `${h}:${String(mm).padStart(2, "0")}:${ss}` : `${mm}:${ss}`;
 }
 
-/** Letters and digits only, in any alphabet, for comparing words; "um", "uh" and "you know" don't count. */
+/** Letters and digits only, in any alphabet, for comparing words; "um", "uh", "you know" and stammered words don't count. */
 export const plain = (s: string) =>
   s
     .toLowerCase()
@@ -179,6 +179,7 @@ export const plain = (s: string) =>
     .replace(/[^\p{L}\p{M}\p{N}']+/gu, " ")
     .replace(/(?<=^| )(?:um+|uh+|erm?|you know)(?= |$)/g, "")
     .replace(/ +/g, " ")
+    .replace(/(^| )(\S+)(?: \2)+(?= |$)/g, "$1$2")
     .trim();
 
 /** Text cut into passages of about 80 words, for sources without times. */
@@ -247,7 +248,9 @@ export function cleanText(text: string, allowed: string, website: string): strin
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
     .replace(/\[([^\]\n]{1,80})\]\(([^)\s]*)\)/g, (_, label: string, url: string) => (known.has(host(url)) ? `${label} (${url})` : label))
     .replace(LINK, (u) => (known.has(host(u)) ? u : ""))
-    .replace(/[[{(<]\s*(?:(?:insert|add|your|link|url|website|name|company|brand|podcast|sign[- ]?up|subscribe|recipient|first name|read more)\b[^\])}>\n]{0,40})[\])}>]/gi, website || "")
+    .replace(/[[{<]\s*(?:insert|add|your|link|url|website|name|company|brand|podcast|sign[- ]?up|subscribe|recipient|first name|read more)\b[^\]}>\n]{0,40}[\]}>]/gi, website || "")
+    // Round brackets are ordinary writing: only the plain cases
+    .replace(/\(\s*(?:insert [^)\n]{1,40}|(?:your |the )?(?:link|url|website)(?: here)?)\s*\)/gi, website || "")
     .replace(/[ \t]+([.,!?;:])(?=\s|$)/g, "$1")
     .replace(/[ \t]{2,}/g, " ")
     .replace(/[ \t]+$/gm, "")
@@ -392,7 +395,7 @@ export function editPack(p: Pack, body: Record<string, unknown>): string | null 
 /** Writes some parts again (all of a kind of post at once). */
 export function redo(p: Pack, part: string): string | null {
   const parts = part === "posts" ? PARTS.filter((x) => x.startsWith("posts")) : PARTS.filter((x) => x === part);
-  if (!parts.length) return `Parts are shownotes, hooks, posts, email, blog and seo`;
+  if (!parts.length) return `Parts are clips, shownotes, hooks, posts, email, blog and seo`;
   if (p.stage === "listening") return "The recording is still being heard";
   p.finished = p.finished.filter((x) => !parts.includes(x));
   p.stage = "writing";
@@ -406,11 +409,14 @@ export function redo(p: Pack, part: string): string | null {
 
 const postGroup = (p: Pack, part: Part) => (part.startsWith("posts") ? POST_GROUPS[Number(part[5])].filter((x) => p.platforms.includes(x)) : []);
 
+/** Whether a pack has a use for a part: posts for its platforms, headlines when there are clips. */
+const wants = (p: Pack, part: Part) => (part === "clips" ? isTimed(p) && (p.found.includes(null) || p.draft.clips.length > 0) : !part.startsWith("posts") || postGroup(p, part).length > 0);
+
 export function nextStep(p: Pack): PackStep | null {
   if (p.stage !== "writing" || p.paused) return null;
   const n = p.found.findIndex((f) => f === null);
   if (n >= 0) return { kind: "read", n };
-  const part = PARTS.find((x) => !p.finished.includes(x) && (!x.startsWith("posts") || postGroup(p, x).length));
+  const part = PARTS.find((x) => !p.finished.includes(x) && wants(p, x));
   return part ? { kind: "part", part } : null;
 }
 
@@ -438,6 +444,7 @@ export function tidyQuote(text: string): string {
   const t = text
     .replace(/^["“”'\s]+|["“”'\s]+$/g, "")
     .replace(/,\s*(?:um+|uh+|erm|you know),\s*/gi, " ")
+    .replace(/(?<![\p{L}'])([\p{L}']+)(?: \1)+(?![\p{L}'])/giu, "$1") // "to, you know, to"
     .replace(/(^|[,.!?]\s*|\s)(?:um+|uh+|erm)\b,?\s*/gi, "$1")
     .replace(/,\s*you know\s*(?=[,.!?])/gi, "")
     .replace(/(^|[.!?]\s+)you know,\s*/gi, "$1")
@@ -456,9 +463,9 @@ function readPrompt(p: Pack, n: number): ChatMessage[] {
     .map((x) => `[${x.id}] ${x.text}`)
     .join("\n");
   const shape =
-    `{"summary": "3-4 sentences on what is said in this part",\n "points": ["6-10 specific points worth repeating, each a full sentence stating the thing itself with its names, numbers and reasons"],\n "quotes": [{"passage": "s12", "text": "8-30 words copied exactly, word for word, from that passage"}]` +
+    `{"summary": "3-4 sentences on what is said in this part",\n "points": [{"passage": "s12", "text": "a specific point worth repeating, a full sentence stating the thing itself with its names, numbers and reasons"}],\n "quotes": [{"passage": "s12", "text": "8-30 words copied exactly, word for word, from that passage"}]` +
     (timed
-      ? `,\n "chapters": [{"passage": "s12", "title": "2-6 words on the subject that begins there"}],\n "clips": [{"from": "s12", "to": "s13", "title": "3-7 words", "hook": "at most 9 words shown on screen that make people stop and watch", "why": "one short sentence"}]}`
+      ? `,\n "chapters": [{"passage": "s12", "title": "2-6 words on the subject that begins there"}],\n "clips": [{"from": "s12", "to": "s13", "title": "3-7 words", "why": "one short sentence"}]}`
       : "}");
   return [
     { role: "system", content: SYSTEM },
@@ -467,7 +474,7 @@ function readPrompt(p: Pack, n: number): ChatMessage[] {
       content:
         `Part ${n + 1} of ${p.found.length} of “${p.title}”${p.speaker ? `, spoken by ${p.speaker}` : ""}. Each passage starts with its number in square brackets.\n${spellings(p)}\n\n<source>\n${text}\n</source>\n\n` +
         `Answer with JSON in exactly this shape:\n${shape}\n\n` +
-        `Summary and points: say what is so, not that it is said: never "the speaker mentions", "this part discusses". ${p.speaker ? `Call the speaker ${p.speaker}.` : `When it matters who did something, say "the presenter".`} ` +
+        `Points: 6 to 10, each with the passage it comes from. Summary and points: say what is so, not that it is said: never "the speaker mentions", "this part discusses". ${p.speaker ? `Call the speaker ${p.speaker}.` : `When it matters who did something, say "the presenter".`} ` +
         `Quotes: 2 to 4 whole sentences that someone who never heard the rest would understand and want to share; copy them, don't improve them (you may only leave out "um", "uh" and "you know"). Skip any sentence that came out garbled; none is better than a garbled one.` +
         (timed ? ` Chapters: 1 to 3, only where the subject really changes. Clips: 1 to 3 moments that work with no context (a story, a surprise, a strong claim, a clear explanation); each is one to three passages in a row, and must start where a thought starts and end where it ends.` : ""),
     },
@@ -479,7 +486,10 @@ function takeFound(p: Pack, n: number, json: Record<string, unknown>): Found {
   const here = p.passages.slice(a, z);
   const at = (id: unknown) => here.findIndex((x) => x.id === String(id ?? "").replace(/[[\]\s]/g, ""));
   const summary = str(json.summary, 1500);
-  const points = lines(json.points, 10, 400);
+  const points = list(json.points)
+    .map((x) => (typeof x === "string" ? { text: line(x, 400) } : { text: line(obj(x).text, 400), ...(at(obj(x).passage) >= 0 ? { passage: here[at(obj(x).passage)].id } : {}) }))
+    .filter((x) => x.text)
+    .slice(0, 10);
   if (!summary && !points.length) throw new BadDraft("the model found nothing in this part");
   const quotes: Quote[] = [];
   for (const q of list(json.quotes).map(obj)) {
@@ -499,7 +509,7 @@ function takeFound(p: Pack, n: number, json: Record<string, unknown>): Found {
       while (to > from && len() > MAX_CLIP) to--;
       while (to + 1 < here.length && len() < MIN_CLIP) to++;
       if (len() < 5) continue;
-      clips.push({ id: newId(), start: here[from].start!, end: Math.min(here[to].end!, here[from].start! + MAX_CLIP), title: line(c.title, 100), hook: line(c.hook, 120), why: line(c.why, 200) });
+      clips.push({ id: newId(), start: here[from].start!, end: Math.min(here[to].end!, here[from].start! + MAX_CLIP), title: line(c.title, 100), hook: line(c.title, 100), why: line(c.why, 200) });
     }
     for (const c of list(json.chapters).map(obj)) if (at(c.passage) >= 0 && line(c.title)) chapters.push({ time: here[at(c.passage)].start!, title: line(c.title, 100) });
   }
@@ -550,7 +560,7 @@ export function digest(p: Pack, budget: number): string {
   return found
     .map((f, i) => {
       let out = `Part ${i + 1}: ${f.summary}`.slice(0, each);
-      for (const pt of f.points) if (out.length + pt.length + 3 <= each) out += `\n- ${pt}`;
+      for (const pt of f.points) if (out.length + pt.text.length + 3 <= each) out += `\n- ${pt.text}`;
       return out;
     })
     .join("\n\n");
@@ -589,21 +599,32 @@ function check(p: Pack, text: string, where: string): string {
   return out;
 }
 
-/** One point for each post, spread over the whole source, so no two posts say the same thing. */
-export function postPoints(p: Pack): Map<Platform, string> {
+/** What was said around a passage, in the source's own words. */
+function around(p: Pack, id: string, max: number): string {
+  const i = p.passages.findIndex((x) => x.id === id);
+  return p.passages.slice(Math.max(0, i - 1), i + 2).map((x) => x.text).join(" ").slice(0, max);
+}
+
+/**
+ * One point for each post, spread over the whole source, so no two posts say the same thing. Each
+ * brings the source's words along: written from the one-line point alone, a post can end up
+ * saying the opposite.
+ */
+export function postPoints(p: Pack): Map<Platform, Found["points"][number]> {
   const points = p.found.flatMap((f) => f?.points ?? []);
   const order = Object.keys(PLATFORMS) as Platform[];
   const wanted = order.filter((g) => p.platforms.includes(g));
   return new Map(points.length ? wanted.map((g, i) => [g, points[Math.floor(((i + 0.5) * points.length) / wanted.length)]]) : []);
 }
 
-const WHERE: Record<Part, string> = { shownotes: "the show notes", hooks: "the hooks", posts0: "the short posts", posts1: "the longer posts", posts2: "the captions", email: "the email", blog: "the blog post", seo: "the search words" };
+const WHERE: Record<Part, string> = { clips: "the clips' headlines", shownotes: "the show notes", hooks: "the hooks", posts0: "the short posts", posts1: "the longer posts", posts2: "the captions", email: "the email", blog: "the blog post", seo: "the search words" };
 
 async function writePosts(p: Pack, part: Part, model: PackModel): Promise<void> {
   const group = postGroup(p, part);
   const shape = `{${group.map((g) => `"${g}": "the post"`).join(", ")}}`;
   const points = postPoints(p);
-  const rules = group.map((g) => `- ${g} (${PLATFORMS[g].label}): ${PLATFORMS[g].how}; at most ${PLATFORMS[g].limit} characters.${points.get(g) ? ` Build it on this: ${points.get(g)}` : ""}`).join("\n");
+  const brief = (x?: { text: string; passage?: string }) => (x ? `\n  Its point: ${x.text}${x.passage ? `\n  What was really said (say nothing this doesn't support): “${around(p, x.passage, 1200)}”` : ""}` : "");
+  const rules = group.map((g) => `- ${g} (${PLATFORMS[g].label}): ${PLATFORMS[g].how}; at most ${PLATFORMS[g].limit} characters.${brief(points.get(g))}`).join("\n");
   const { json } = await model.json(ask(p, `Write one post for each of these, ready to paste, each about its own point (the notes are there for the background):\n${rules}\nEach stands alone: say the interesting thing itself, don't just announce that a ${p.source.kind === "youtube" ? "video" : "piece"} exists.`, shape));
   const posts: Draft["posts"] = [];
   for (const g of group) {
@@ -630,6 +651,30 @@ async function writePart(p: Pack, part: Part, model: PackModel, signal: AbortSig
   const where = WHERE[part];
   const c = (v: unknown, max: number) => check(p, str(v, max), where);
   switch (part) {
+    case "clips": {
+      const said = p.draft.clips.map((x, i) => `Clip ${i + 1} (${x.title}): “${p.passages.filter((s) => s.end! > x.start + 1 && s.start! < x.end - 1).map((s) => s.text).join(" ").slice(0, 900)}”`);
+      const { json } = await model.json([
+        { role: "system", content: SYSTEM },
+        {
+          role: "user",
+          content:
+            `Short videos cut from “${p.title}”${p.speaker ? `, spoken by ${p.speaker}` : ""}. What is said in each, from an automatic transcript with mishearings:\n${spellings(p)}\n\n${said.join("\n\n")}\n\n` +
+            `For each clip write a title of 3 to 7 words and a headline of 4 to 9 words, shown on the video to make people stop and watch. A headline is a finished phrase of your own that makes sense to someone who knows nothing about it and is true to what is said. Never copy a piece of the transcript, and leave out any word that makes no sense there: it was misheard.\n\n` +
+            `Answer with JSON in exactly this shape:\n{"clips": [{"n": 1, "title": "...", "headline": "..."}]}`,
+        },
+      ]);
+      let wrote = 0;
+      for (const x of list(json.clips).map(obj)) {
+        const clip = p.draft.clips[Number(x.n) - 1];
+        const headline = line(c(x.headline, 200), 120).replace(/^["“]|["”.]$/g, "");
+        if (!clip || !headline) continue;
+        clip.hook = headline;
+        clip.title = line(c(x.title, 200), 100) || clip.title;
+        wrote++;
+      }
+      if (!wrote) throw new BadDraft("the model wrote no headlines");
+      return;
+    }
     case "shownotes": {
       const { json } = await model.json(
         ask(
@@ -706,7 +751,10 @@ export async function runStep(p: Pack, step: PackStep, model: PackModel, signal:
 
 export function settle(p: Pack, step: PackStep) {
   if (step.kind === "read" && p.found.every((f) => f !== null)) gather(p);
-  if (p.stage === "writing" && !p.found.includes(null) && !PARTS.some((x) => !p.finished.includes(x) && (!x.startsWith("posts") || postGroup(p, x).length))) p.stage = "done";
+  if (p.stage === "writing" && !p.found.includes(null) && !PARTS.some((x) => !p.finished.includes(x) && wants(p, x))) {
+    p.stage = "done";
+    p.paused = false; // paused during its last step: there's nothing left to continue
+  }
 }
 
 /**
@@ -908,7 +956,7 @@ export function packSummary(p: Pack) {
     error: p.error,
     next: step ? describeStep(p, step) : null,
     done: p.found.filter((f) => f !== null).length + p.finished.length,
-    steps: p.found.length + PARTS.filter((x) => !x.startsWith("posts") || postGroup(p, x).length).length,
+    steps: p.found.length + PARTS.filter((x) => wants(p, x)).length,
   };
 }
 

@@ -170,8 +170,11 @@ def youtube_info(vid: str) -> dict:
     try:
         with _ydl(skip_download=True) as y:
             info = y.extract_info(_youtube_url(vid), download=False)
-            track = pick_track(info)
-            words = quiet_caps(caption_words(json.loads(y.urlopen(track[0]).read()))) if track else []
+            track, words = pick_track(info), []
+            try:
+                words = quiet_caps(caption_words(json.loads(y.urlopen(track[0]).read()))) if track else []
+            except Exception as e:  # noqa: BLE001  (YouTube limits caption requests: the sound can still be heard)
+                print(f"captions of {vid}: {_youtube_error(e)}", flush=True)
     except ValueError:
         raise
     except Exception as e:  # noqa: BLE001  (yt-dlp raises many kinds)
@@ -350,6 +353,8 @@ def transcript(p: dict, data: Path, voice_url: str | None, jid: str, progress: P
             # Whisper usually hears far more than captions hold, but the voice service's knows only English
             english = str(info.get("language") or language or "en").split("-")[0] == "en"
             if len(words) < 20 or (p.get("listen") is True and voice_url and english):
+                if not english:
+                    raise ValueError("That video has no captions, and listening to it only works in English")
                 progress("downloading the sound" if len(words) >= 20 else "no captions, so downloading the sound")
                 try:
                     src = _download(str(p["youtube"]), tmp / "sound.m4a", audio_only=True)

@@ -37,6 +37,6 @@ RUN useradd -u 1000 -m mcstudio && chown -R mcstudio /models
 # drops to that user (server.py, drop_root)
 # NUMBA_CACHE_DIR: librosa compiles with numba, which caches in site-packages unless told
 # otherwise, and the studio user can't write there ("cannot cache function ... no locator")
-ENV PORT=3050 PYTHONUNBUFFERED=1 NUMBA_CACHE_DIR=/tmp/numba-cache QT_QPA_PLATFORM=offscreen STUDIO_DATA=/data STUDIO_UID=1000
+ENV DENO_DIR=/tmp/deno PORT=3050 PYTHONUNBUFFERED=1 NUMBA_CACHE_DIR=/tmp/numba-cache QT_QPA_PLATFORM=offscreen STUDIO_DATA=/data STUDIO_UID=1000
 EXPOSE 3050
 CMD ["python", "server.py"]

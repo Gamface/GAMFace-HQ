@@ -393,7 +393,8 @@ number on the `yt-dlp` line in `studio/Dockerfile` and run `docker compose up -d
 
 API: `GET /api/packs`, `GET|PATCH|DELETE /api/packs/:id`, `POST /api/packs {source, title, speaker,
 audience, names, cta, website, platforms}` (`source` is `{kind: "url", url, listen}`, `{kind: "media",
-path}`, or a book source), `POST /api/packs/:id/redo {part}`, `/clips {clips, aspects, captions,
+path}`, or a book source), `POST /api/packs/:id/redo {part}` (clips, shownotes,
+hooks, posts, email, blog, seo), `/clips {clips, aspects, captions,
 hook}` and `/cards`, `GET /api/packs/:id/export/zip|md`.
 
 ## Codex: coding jobs on your ChatGPT subscription

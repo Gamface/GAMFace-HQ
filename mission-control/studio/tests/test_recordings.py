@@ -182,6 +182,20 @@ class RecordingJobs(unittest.TestCase):
             got["info"]["language"] = "en"
             with mock.patch.object(rec, "_download", side_effect=RuntimeError("403")):
                 self.assertEqual(text(listen=True), ("captions", "These are"))
+            got["words"] = []
+            self.assertEqual(text(), ("whisper", "This is w"))
+            got["info"]["language"] = "pt-BR"
+            j = self.run_job("recording", youtube="abcdefghijk")
+            self.assertIn("only works in English", j["error"])
+
+    def test_a_refused_caption_request_still_leaves_the_video(self):
+        info = {"title": "T", "language": "en", "automatic_captions": {"en-orig": [{"ext": "json3", "url": "u"}]}}
+        y = mock.MagicMock()
+        y.__enter__.return_value = y
+        y.extract_info.return_value = info
+        y.urlopen.side_effect = RuntimeError("HTTP Error 429")
+        with mock.patch.object(rec, "_ydl", lambda **k: y):
+            self.assertEqual(rec.youtube_info("abcdefghijk")["words"], [])
 
     def test_long_recordings_are_heard_in_pieces_cut_where_its_quiet(self):
         wav = self.tmp / "long.wav"

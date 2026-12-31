@@ -303,6 +303,9 @@ function NewPack({ info, voice, onMade }: { info: Listing; voice: boolean; onMad
 function ClipRow({ clip, on, onToggle, onChange, onRemove, disabled }: { clip: Clip; on: boolean; onToggle: () => void; onChange: (c: Clip) => void; onRemove: () => void; disabled: boolean }) {
   const [a, setA] = useState(clock(clip.start));
   const [z, setZ] = useState(clock(clip.end));
+  // "Undo them", or an edit saved with a rounded time
+  useEffect(() => setA(clock(clip.start)), [clip.start]);
+  useEffect(() => setZ(clock(clip.end)), [clip.end]);
   const time = (v: string, k: "start" | "end") => {
     const s = seconds(v);
     if (Number.isNaN(s)) return k === "start" ? setA(clock(clip.start)) : setZ(clock(clip.end));
@@ -474,7 +477,7 @@ function PackView({ id, info, jobs, onJob, onChange, onGone }: { id: string; inf
       </div>
 
       {pack.canClip && d.clips.length > 0 && (
-        <Section title="Clips" busy={locked}>
+        <Section title="Clips" busy={locked} onRedo={redo("clips")}>
           <ul className="space-y-2">
             {d.clips.map((c, i) => (
               <ClipRow
