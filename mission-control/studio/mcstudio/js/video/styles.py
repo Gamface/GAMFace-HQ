@@ -51,7 +51,7 @@ STYLES = {
         "label": "Pencil sketch", "music": "thoughtful solo piano",
         "prompt": "pencil sketch, graphite drawing, cross-hatching, white paper, detailed linework",
         "grade": "hue=s=0.15,eq=contrast=1.1",
-        "captions": "box", "transition": "dip", "motion": "pan"},
+        "captions": "box", "transition": "dip", "motion": "draw"},
     "flat": {
         "label": "Flat illustration", "music": "light corporate electronic, clean plucks",
         "prompt": "flat vector illustration, simple geometric shapes, clean lines, soft modern colour palette",
@@ -66,7 +66,7 @@ STYLES = {
         "label": "Minimal whiteboard", "music": "minimal soft electronic, light and positive",
         "prompt": "simple black marker drawing on a plain white background, minimal line art, clean, centered",
         "grade": "eq=brightness=0.04:saturation=0.6",
-        "captions": "box", "transition": "cut", "motion": "still"},
+        "captions": "box", "transition": "cut", "motion": "draw"},
     "social": {
         "label": "Social bold", "music": "upbeat trap pop beat, punchy and modern",
         "prompt": "bold colourful photo, high contrast, eye-catching, vibrant, centered subject",
@@ -76,9 +76,10 @@ STYLES = {
 
 CAPTIONS = ("highlight", "pop", "box", "subtle", "none")
 TRANSITIONS = ("cut", "dip", "flash", "whoosh")
-MOTIONS = ("zoom-in", "zoom-out", "pan-left", "pan-right", "pan-up", "pan-down", "still")
+MOTIONS = ("zoom-in", "zoom-out", "pan-left", "pan-right", "pan-up", "pan-down", "still", "draw")
 MOTION_SETS = {"zoom": ("zoom-in", "zoom-out"), "pan": ("pan-right", "pan-left"),
-               "mixed": ("zoom-in", "pan-right", "zoom-out", "pan-left"), "still": ("still",)}
+               "mixed": ("zoom-in", "pan-right", "zoom-out", "pan-left"), "still": ("still",),
+               "draw": ("draw",)}   # pictures appear as if drawn by a hand with a marker
 DEFAULT = {"captions": "subtle", "transition": "dip", "motion": "zoom", "grade": "", "prompt": ""}
 
 

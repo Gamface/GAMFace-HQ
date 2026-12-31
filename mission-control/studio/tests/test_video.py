@@ -13,12 +13,16 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
+
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from mcstudio import videojobs  # noqa: E402
 from mcstudio.comfy import Comfy  # noqa: E402
+from mcstudio.js.video import drawon  # noqa: E402
 from mcstudio.store import Jobs, Library  # noqa: E402
 from mcstudio.worker import Worker, check_params, save_upload  # noqa: E402
 from test_studio import FakeComfy, FakeVoice, small_demucs  # noqa: E402
@@ -119,6 +123,36 @@ class VideoJobs(unittest.TestCase):
         pics = [p for p in self.comfy.prompts if any(n["class_type"] == "SaveImage" for n in p.values())]
         self.assertTrue(pics)
         self.assertEqual(pics[0]["1"]["inputs"]["unet_name"], "z_image_turbo_bf16.safetensors")
+
+    def test_whiteboard_explainer_is_drawn(self):
+        with mock.patch.object(drawon, "draw_clip", wraps=drawon.draw_clip) as draw:
+            r = self.job("explainer", title="Drawn", script="A lamp lights the desk while you write.", aspect="16:9", style="whiteboard")
+            self.assertEqual(draw.call_count, 1)
+            self.job("explainer", title="Not Drawn", script="A lamp lights the desk while you write.", aspect="16:9", style="whiteboard", motion="still")
+            self.assertEqual(draw.call_count, 1, "motion=still turns drawing off")
+        self.assertEqual(probe(self.mp4s(r)[0])[1:], (1920, 1080))
+
+    def test_drawing_shows_the_lines_bit_by_bit_then_the_whole_picture(self):
+        d = Path(tempfile.mkdtemp(dir=self.tmp))
+        img = np.full((360, 640, 3), 255, np.uint8)
+        img[60:70, 60:580] = img[290:300, 60:580] = 0  # one line at the top, one at the bottom
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "640x360", "-i", "-", "-frames:v", "1", str(d / "p.png")], input=img.tobytes(), check=True)
+
+        def frames(hand):
+            out = drawon.draw_clip(d / "p.png", d / f"{hand}.mp4", (640, 360), 60, cache=d, hand=hand)
+            raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(out), "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True, check=True).stdout
+            return np.frombuffer(raw, np.uint8).reshape(-1, 360, 640)
+
+        plain = frames(False)
+        self.assertEqual(len(plain), 60, "exactly as long as the scene")
+        ink = (plain < 128).sum(axis=(1, 2))
+        self.assertLess(ink[0], ink[-1] * 0.1)
+        self.assertTrue(0.3 < ink[20] / ink[-1] < 0.7, "about half drawn near halfway")
+        self.assertGreater(plain[20][285:305].min(), 200, "the bottom line comes after the top one")
+        self.assertLess(np.abs(plain[-1].astype(int) - img[..., 0]).mean(), 3, "ends on the picture itself")
+        hand = frames(True)
+        self.assertGreater((np.abs(hand[20].astype(int) - plain[20]) > 40).sum(), 1000, "the hand is there while drawing")
+        self.assertLess(np.abs(hand[-1].astype(int) - plain[-1]).mean(), 1, "and gone at the end")
 
     def test_checks(self):
         self.assertEqual(check_params("beat_edit", {"media": "../../etc", "song": self.song["id"]}, self.lib), "That isn't in the studio's media")

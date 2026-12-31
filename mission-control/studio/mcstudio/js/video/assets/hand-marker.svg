@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320" width="320" height="320">
+  <!-- A cartoon right hand holding a marker. The pen tip is at (12, 12): drawon.TIP. -->
+  <g transform="translate(12,12) rotate(40)" stroke-linejoin="round" stroke-linecap="round">
+    <rect x="178" y="-58" width="260" height="128" rx="26" fill="#3d6fb4" stroke="#1d2b47" stroke-width="5"/>
+    <path d="M182 -40 L182 52" stroke="#2d5591" stroke-width="5" fill="none"/>
+    <ellipse cx="150" cy="16" rx="56" ry="48" fill="#f1c39b" stroke="#5b3b27" stroke-width="5"/>
+    <rect x="86" y="8" width="64" height="24" rx="12" fill="#f1c39b" stroke="#5b3b27" stroke-width="5"/>
+    <polygon points="0,0 24,-8 24,8" fill="#151515" stroke="#151515" stroke-width="3"/>
+    <rect x="24" y="-10" width="14" height="20" rx="2" fill="#4a4a4a" stroke="#151515" stroke-width="3"/>
+    <rect x="38" y="-13" width="150" height="26" rx="4" fill="#26324f" stroke="#151515" stroke-width="3"/>
+    <rect x="44" y="-9" width="120" height="5" rx="2" fill="#56658c" stroke="none"/>
+    <rect x="70" y="-30" width="86" height="24" rx="12" fill="#f1c39b" stroke="#5b3b27" stroke-width="5"/>
+    <path d="M118 -28 L118 -9 M136 -28 L136 -9" stroke="#c99a74" stroke-width="3" fill="none"/>
+    <path d="M150 52 Q170 58 192 46" stroke="#c99a74" stroke-width="3" fill="none"/>
+  </g>
+</svg>
