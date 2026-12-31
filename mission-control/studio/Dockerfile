@@ -24,6 +24,11 @@ RUN python -c "import torchaudio; torchaudio.pipelines.HDEMUCS_HIGH_MUSDB_PLUS.g
 # pypdf: text from PDFs for audiobooks (its own layer, so adding it keeps the cached ones above)
 RUN pip install --no-cache-dir "pypdf>=4,<6"
 
+# yt-dlp: captions and short stretches of YouTube videos for marketing packs. It needs a
+# JavaScript runtime (deno). YouTube changes often: if it stops working, rebuild without the
+# cache for this layer (raise the number)
+RUN echo 1 && pip install --no-cache-dir "yt-dlp[default]" deno
+
 COPY server.py ./
 COPY mcstudio ./mcstudio
 COPY tests ./tests
@@ -32,6 +37,6 @@ RUN useradd -u 1000 -m mcstudio && chown -R mcstudio /models
 # drops to that user (server.py, drop_root)
 # NUMBA_CACHE_DIR: librosa compiles with numba, which caches in site-packages unless told
 # otherwise, and the studio user can't write there ("cannot cache function ... no locator")
-ENV PORT=3050 PYTHONUNBUFFERED=1 NUMBA_CACHE_DIR=/tmp/numba-cache QT_QPA_PLATFORM=offscreen STUDIO_DATA=/data STUDIO_UID=1000
+ENV DENO_DIR=/tmp/deno PORT=3050 PYTHONUNBUFFERED=1 NUMBA_CACHE_DIR=/tmp/numba-cache QT_QPA_PLATFORM=offscreen STUDIO_DATA=/data STUDIO_UID=1000
 EXPOSE 3050
 CMD ["python", "server.py"]

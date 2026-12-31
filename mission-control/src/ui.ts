@@ -59,7 +59,10 @@ import { BookStore, TRIMS, addSource, bookDetail, bookEpub, bookFileName, bookHt
 import type { Book, BookModel, BookStep, ImageLoader, Trim } from "./hq/books";
 import { EBOOK_COVER, MIN_PAGES, MAX_PAGES, cleanPalette, coverHtml, coverSpec, ebookCoverSvg, frontDpi, gutterFor, imageSize } from "./hq/kdp";
 import type { Paper } from "./hq/kdp";
-import { docxToText, fetchSource } from "./hq/sources";
+import { docxToText, fetchSource, youtubeId } from "./hq/sources";
+import { zip } from "./hq/epub";
+import * as packing from "./hq/packs";
+import type { Pack, PackModel, PackSource, PackStep, Passage } from "./hq/packs";
 import { COMPETITION_CHECKS, ResearchStore, competitionOf, conceptsPrompt, etsyKeyHeader, isBlockedPage, mineEtsy, mineKeywords, newResearch, parseConcepts, parseResults, renderPage, scoreKeywords, searchUrl } from "./hq/research";
 import type { Research } from "./hq/research";
 import type { SourceKind } from "./hq/sources";
@@ -200,6 +203,7 @@ const tools = new ToolsClient(TOOLS_URL.replace(/\/+$/, ""), [
   ...(CODEX_URL ? [codexTools()] : []),
   ...(STUDIO_URL ? [studioTools({ studio: studioFetch, chat: roleJson("planner"), cardFile: (name) => files.read(name), look: lookAtPicture })] : []),
   booksTools(),
+  packsTools(),
 ]);
 // Logos, pictures, clips, music and fonts the Coder may use, and the brand
 const assets = new Assets(DATA_DIR);
@@ -1700,7 +1704,7 @@ async function pump() {
 async function runSkillJob() {
   const id = skillJobs.shift();
   const task = id ? tasks.get(id) : undefined;
-  if (!task) return runBookJob();
+  if (!task) return runPackJob();
   backgroundBusy = true;
   try {
     const out = await inProject(task.project, () => draftSkill(task));
@@ -1766,6 +1770,88 @@ const bookModel: BookModel = {
       }
     : {}),
 };
+
+// Marketing packs run the same way, before books: a pack is a few minutes' work, a book hours.
+// See src/hq/packs.ts.
+const packs = new packing.PackStore(path.join(DATA_DIR, "packs"));
+let packRun: { id: string; step: PackStep; label: string; controller: AbortController; startedAt: number } | null = null;
+const packModel: PackModel = { json: bookModel.json, write: bookModel.write };
+
+async function runPackJob() {
+  const next = packs.next();
+  if (!next) return runBookJob();
+  const { pack, step } = next;
+  backgroundBusy = true;
+  const controller = new AbortController();
+  packRun = { id: pack.id, step, label: packing.describeStep(pack, step), controller, startedAt: Date.now() };
+  const name = `“${pack.title}”`;
+  try {
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(BOOK_STEP_TIMEOUT_MS)]);
+    await inProject(pack.project, () => packing.runStep(pack, step, packModel, signal));
+    pack.error = undefined;
+    pack.failures = 0;
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (controller.signal.aborted) pack.paused = true;
+    else {
+      packing.failed(pack, step, error);
+      hive.log("writer", "error", `${packRun.label} (${name}): ${msg.slice(0, 200)}`);
+      if (pack.paused) notices.add("pack", `pack:${pack.id}`, `The marketing pack ${name} is paused: ${pack.error}`);
+    }
+  } finally {
+    // A pack deleted while its step ran stays deleted
+    if (packs.get(pack.id) === pack) {
+      packs.save(pack);
+      if (pack.stage === "done") {
+        hive.log("writer", "pack", `finished the marketing pack ${name}`);
+        notices.add("pack", `pack:${pack.id}`, `The marketing pack ${name} is ready on the Studio page: read it through before you use it.`);
+      }
+    }
+    packRun = null;
+    backgroundBusy = false;
+    void pump();
+  }
+}
+
+/** Asks the studio to hear a pack's recording; watchRecordings() picks up the result. */
+async function hearRecording(pack: Pack, listen = false) {
+  const { youtube, media } = pack.source;
+  const job = (await studioFetch("/jobs", { method: "POST", body: { type: "recording", title: pack.title, ...(youtube ? { youtube, listen } : { media }) } })) as { id: string };
+  pack.jobId = job.id;
+}
+
+let watching = false;
+async function watchRecordings() {
+  if (watching) return;
+  watching = true;
+  try {
+    for (const pack of packs.list().filter((p) => p.stage === "listening" && !p.paused && p.jobId)) {
+      try {
+        const job = (await studioFetch(`/jobs/${pack.jobId}`)) as { status: string; error?: string };
+        if (job.status === "failed" || job.status === "cancelled") throw new Error(job.error || "The recording was cancelled in the Jobs list");
+        if (job.status !== "done") continue;
+        const got = (await studioFetch(`/transcripts/${pack.jobId}`)) as { title: string; author: string; duration: number; language?: string | null; about?: string; passages: Passage[] };
+        pack.source = { ...pack.source, name: got.title, author: got.author || undefined, duration: got.duration, language: got.language || undefined, about: got.about || undefined };
+        if (pack.title === UNTITLED) pack.title = got.title.slice(0, 150);
+        const err = packing.setPassages(pack, got.passages);
+        if (err) throw new Error(err);
+        hive.log("writer", "pack", `heard “${pack.title}” (${packing.clock(got.duration)}): writing its marketing pack`);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        if (/isn't answering/.test(msg)) continue; // the studio is restarting: asked again in a moment
+        pack.error = msg.slice(0, 500);
+        pack.paused = true;
+        notices.add("pack", `pack:${pack.id}`, `The marketing pack “${pack.title}” is paused: ${pack.error}`);
+      }
+      if (packs.get(pack.id) === pack) packs.save(pack);
+      void pump();
+    }
+  } finally {
+    watching = false;
+  }
+}
+const UNTITLED = "New marketing pack";
+if (STUDIO_URL) setInterval(() => void watchRecordings(), 3000);
 
 async function runBookJob() {
   const next = books.next();
@@ -2738,6 +2824,40 @@ async function transcribeForBook(wav: Buffer, project: string | null): Promise<s
   return texts.join(" ").replace(/\s+/g, " ").trim();
 }
 
+/** Reads a web page, Google Doc, PDF, Word file, pasted text or recording sent as a source. Throws what's wrong with it. */
+async function readSource(body: Record<string, unknown>, project: string | null): Promise<{ kind: SourceKind; name: string; origin?: string; text: string }> {
+  const kind = String(body.kind ?? "");
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  if (kind === "url") {
+    const url = typeof body.url === "string" ? body.url.trim() : "";
+    if (!/^https?:\/\//i.test(url)) throw new Error("Give a web address starting with http:// or https://");
+    const out = await fetchSource(url, { allowPrivate: BROWSER_ALLOW_PRIVATE });
+    if (!("buf" in out)) return { kind: out.kind, name: out.title, origin: url, text: out.text };
+    const text = out.kind === "pdf" ? (await extractPdf(out.buf, out.title)).pages.join("\n\n") : docxToText(out.buf);
+    return { kind: out.kind, name: out.title, origin: url, text };
+  }
+  if (kind === "text") return { kind: "text", name: name || "Pasted text", text: typeof body.text === "string" ? body.text : "" };
+  if (kind === "pdf") {
+    const buf = typeof body.upload === "string" ? uploads.bytes(body.upload) : null;
+    if (!buf) throw new Error("Upload the PDF first (POST /api/uploads)");
+    const pdf = await extractPdf(buf, name || "document.pdf");
+    if (pdf.scanned) throw new Error("That PDF is scanned pages with no text layer; run it through OCR first");
+    return { kind: "pdf", name: name || pdf.title || "PDF", text: pdf.pages.join("\n\n") };
+  }
+  if (kind === "docx") {
+    const data = typeof body.data === "string" ? body.data.replace(/^data:[^;,]*;base64,/, "") : "";
+    const buf = Buffer.from(data, "base64");
+    if (!buf.length || buf.length > 30 * 1024 * 1024) throw new Error("Send the Word file as base64 (at most 30 MB)");
+    return { kind: "docx", name: name || "Word document", text: docxToText(buf) };
+  }
+  if (kind === "audio") {
+    const wav = typeof body.upload === "string" ? uploads.bytes(body.upload) : null;
+    if (!wav || !parseWav(wav)) throw new Error("Upload the recording first (POST /api/uploads with kind audio)");
+    return { kind: "audio", name: name || "Recording", text: await transcribeForBook(wav, project) };
+  }
+  throw new Error("kind must be url, text, pdf, docx or audio");
+}
+
 /**
  * Adds source material to a book: {kind: "url", url} (a page, a public Google Doc, a
  * YouTube video's captions, a PDF or Word file), {kind: "text", text, name},
@@ -2747,36 +2867,8 @@ app.post("/api/books/:id/sources", requireToken, async (req, res) => {
   const b = bookOr404(req, res);
   if (!b) return;
   if (isRunning(b)) return res.status(409).json({ error: "Pause the book first" });
-  const body = (req.body ?? {}) as Record<string, unknown>;
-  const kind = String(body.kind ?? "");
   try {
-    let got: { kind: SourceKind; name: string; origin?: string; text: string };
-    if (kind === "url") {
-      const url = typeof body.url === "string" ? body.url.trim() : "";
-      if (!/^https?:\/\//i.test(url)) return res.status(400).json({ error: "Give a web address starting with http:// or https://" });
-      const out = await fetchSource(url, { allowPrivate: BROWSER_ALLOW_PRIVATE });
-      if ("buf" in out) {
-        const text = out.kind === "pdf" ? (await extractPdf(out.buf, out.title)).pages.join("\n\n") : docxToText(out.buf);
-        got = { kind: out.kind, name: out.title, origin: url, text };
-      } else got = { kind: out.kind, name: out.title, origin: url, text: out.text };
-    } else if (kind === "text") {
-      got = { kind: "text", name: typeof body.name === "string" && body.name.trim() ? body.name.trim() : "Pasted text", text: typeof body.text === "string" ? body.text : "" };
-    } else if (kind === "pdf") {
-      const buf = typeof body.upload === "string" ? uploads.bytes(body.upload) : null;
-      if (!buf) return res.status(400).json({ error: "Upload the PDF first (POST /api/uploads)" });
-      const pdf = await extractPdf(buf, typeof body.name === "string" ? body.name : "document.pdf");
-      if (pdf.scanned) return res.status(400).json({ error: "That PDF is scanned pages with no text layer; run it through OCR first" });
-      got = { kind: "pdf", name: typeof body.name === "string" ? body.name : pdf.title || "PDF", text: pdf.pages.join("\n\n") };
-    } else if (kind === "docx") {
-      const data = typeof body.data === "string" ? body.data.replace(/^data:[^;,]*;base64,/, "") : "";
-      const buf = Buffer.from(data, "base64");
-      if (!buf.length || buf.length > 30 * 1024 * 1024) return res.status(400).json({ error: "Send the Word file as base64 (at most 30 MB)" });
-      got = { kind: "docx", name: typeof body.name === "string" ? body.name : "Word document", text: docxToText(buf) };
-    } else if (kind === "audio") {
-      const wav = typeof body.upload === "string" ? uploads.bytes(body.upload) : null;
-      if (!wav || !parseWav(wav)) return res.status(400).json({ error: "Upload the recording first (POST /api/uploads with kind audio)" });
-      got = { kind: "audio", name: typeof body.name === "string" ? body.name : "Recording", text: await transcribeForBook(wav, b.project) };
-    } else return res.status(400).json({ error: "kind must be url, text, pdf, docx or audio" });
+    const got = await readSource((req.body ?? {}) as Record<string, unknown>, b.project);
     const added = addSource(b, got);
     if ("error" in added) return res.status(400).json(added);
     books.save(b);
@@ -3164,6 +3256,276 @@ app.post("/api/books/:id/cover/upscale", requireToken, async (req, res) => {
   }
 });
 
+// --- Marketing packs (src/hq/packs.ts) ---------------------------------------------------
+// A recording or a text becomes drafts to read through, change, copy and download. Nothing
+// here posts anything.
+const packView = (p: Pack) => ({ ...packing.packDetail(p), running: packRun?.id === p.id ? { label: packRun.label, startedAt: packRun.startedAt } : null });
+
+function packOr404(req: Request, res: Response): Pack | null {
+  const p = packs.get(String(req.params.id));
+  if (!p) res.status(404).json({ error: "Marketing pack not found" });
+  return p ?? null;
+}
+
+/** Starts a pack from {source: {kind: "url" | "text" | "pdf" | "docx", ...} | {kind: "media", path}} and the pack's settings. */
+async function startPack(body: Record<string, unknown>): Promise<Pack> {
+  const src = (body.source ?? {}) as Record<string, unknown>;
+  const project = typeof body.project === "string" && projects.get(body.project) ? body.project : null;
+  const video = src.kind === "url" ? youtubeId(String(src.url ?? "").trim()) : null;
+  let source: PackSource;
+  let passages: Passage[] = [];
+  if (STUDIO_URL && video) source = { kind: "youtube", name: UNTITLED, youtube: video, origin: `https://www.youtube.com/watch?v=${video}` };
+  else if (src.kind === "media") {
+    if (!STUDIO_URL) throw new Error("Recordings are heard by the studio (STUDIO_URL); start it with docker compose");
+    const file = String(src.path ?? "");
+    source = { kind: "audio", name: file.split("/").pop()?.replace(/\.[^.]+$/, "") || "Recording", media: file };
+  } else {
+    const got = await inProject(project, () => readSource(src, project));
+    source = { kind: got.kind, name: got.name, origin: got.origin };
+    passages = packing.textPassages(got.text);
+    if (!passages.length) throw new Error("There's no text in that");
+  }
+  const made = packing.newPack({ ...body, project }, source, passages);
+  if ("error" in made) throw new Error(made.error);
+  if (made.stage === "listening") await hearRecording(made, src.listen !== false);
+  packs.save(made);
+  hive.log("writer", "pack", `new marketing pack: ${made.title}`);
+  void pump();
+  return made;
+}
+
+/** Cuts some of a pack's clips (all when `ids` is empty) as a studio job. */
+async function cutClips(p: Pack, opts: { ids?: string[]; aspects?: unknown; captions?: unknown; hook?: unknown }): Promise<{ id: string; title: string }> {
+  if (!packing.canClip(p)) throw new Error("Clips need a YouTube video or an uploaded recording");
+  const clips = p.draft.clips.map((c, i) => ({ ...c, n: i + 1 })).filter((c) => !opts.ids?.length || opts.ids.includes(c.id));
+  if (!clips.length) throw new Error("There are no clips to cut");
+  const job = (await studioFetch("/jobs", {
+    method: "POST",
+    body: {
+      type: "clips",
+      title: p.title,
+      ...(p.source.youtube ? { youtube: p.source.youtube } : { media: p.source.media }),
+      clips: clips.map(({ n, start, end, title, hook }) => ({ n, start, end, title, hook })),
+      aspects: Array.isArray(opts.aspects) && opts.aspects.length ? opts.aspects : ["9:16"],
+      // The voice service's Whisper knows only English: captions in another language would be nonsense
+      captions: p.source.language && !/^en\b/i.test(p.source.language) ? "none" : typeof opts.captions === "string" ? opts.captions : "highlight",
+      hook: opts.hook !== false,
+    },
+  })) as { id: string; title: string };
+  p.clipJobs = [job.id, ...p.clipJobs].slice(0, 20);
+  packs.save(p);
+  return job;
+}
+
+async function studioFile(rel: string): Promise<Buffer | null> {
+  const r = await fetch(`${STUDIO_URL}/files/${rel.split("/").map(encodeURIComponent).join("/")}`, { signal: AbortSignal.timeout(60_000) }).catch(() => null);
+  return r?.ok ? Buffer.from(await r.arrayBuffer()) : null;
+}
+
+app.get("/api/packs", (req, res) => {
+  const p = typeof req.query.project === "string" && req.query.project !== "all" ? projects.idOf(req.query.project === "general" ? null : req.query.project) : undefined;
+  res.json({
+    packs: packs.list(p).map((x) => ({ ...packing.packSummary(x), running: packRun?.id === x.id })),
+    writer: models.resolve("writer").ref,
+    studio: Boolean(STUDIO_URL),
+    platforms: Object.entries(packing.PLATFORMS).map(([id, x]) => ({ id, label: x.label, limit: x.limit })),
+  });
+});
+
+app.get("/api/packs/:id", (req, res) => {
+  const p = packOr404(req, res);
+  if (p) res.json(packView(p));
+});
+
+app.post("/api/packs", requireToken, async (req, res) => {
+  try {
+    res.status(201).json(packView(await startPack((req.body ?? {}) as Record<string, unknown>)));
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+app.patch("/api/packs/:id", requireToken, async (req, res) => {
+  const p = packOr404(req, res);
+  if (!p) return;
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  if (Object.keys(body).some((k) => k !== "paused") && packRun?.id === p.id) return res.status(409).json({ error: p.paused ? `Pausing: wait a moment for “${packRun.label}” to finish` : `Wait for “${packRun.label}” to finish, or pause the pack first` });
+  const err = packing.editPack(p, body);
+  if (err) return res.status(400).json({ error: err });
+  if (body.paused === true && p.stage !== "done") {
+    p.paused = true;
+    if (packRun?.id === p.id) packRun.controller.abort();
+  } else if (body.paused === false) {
+    try {
+      // A recording that couldn't be heard is tried from the start
+      if (p.stage === "listening" && p.error) await hearRecording(p, true);
+    } catch (e) {
+      return res.status(502).json({ error: e instanceof Error ? e.message : String(e) });
+    }
+    p.paused = false;
+    p.error = undefined;
+    p.failures = 0;
+  }
+  packs.save(p);
+  void pump();
+  res.json(packView(p));
+});
+
+app.post("/api/packs/:id/redo", requireToken, (req, res) => {
+  const p = packOr404(req, res);
+  if (!p) return;
+  if (packRun?.id === p.id) return res.status(409).json({ error: p.paused ? `Pausing: wait a moment for “${packRun.label}” to finish` : `Wait for “${packRun.label}” to finish, or pause the pack first` });
+  const err = packing.redo(p, String(req.body?.part ?? ""));
+  if (err) return res.status(400).json({ error: err });
+  packs.save(p);
+  void pump();
+  res.json(packView(p));
+});
+
+app.post("/api/packs/:id/clips", requireToken, async (req, res) => {
+  const p = packOr404(req, res);
+  if (!p) return;
+  try {
+    const ids = Array.isArray(req.body?.clips) ? req.body.clips.map(String) : [];
+    res.status(201).json(await cutClips(p, { ids, aspects: req.body?.aspects, captions: req.body?.captions, hook: req.body?.hook }));
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+/** Makes a picture card for each quote that has none (1080 x 1080 PNG, drawn by the studio). */
+app.post("/api/packs/:id/cards", requireToken, async (req, res) => {
+  const p = packOr404(req, res);
+  if (!p) return;
+  if (!STUDIO_URL) return res.status(503).json({ error: "Quote cards are drawn by the studio (STUDIO_URL); start it with docker compose" });
+  try {
+    for (const [i, q] of p.draft.quotes.entries()) {
+      if (q.card) continue;
+      const png = (await studioFetch("/pictures/svg", { method: "POST", body: { svg: packing.quoteCardSvg(q.text, p.speaker, p.colors), title: `${packing.slug(p.title)}-quote-${i + 1}` } })) as { file: string };
+      q.card = png.file;
+    }
+    res.json(packView(p));
+  } catch (e) {
+    res.status(502).json({ error: e instanceof Error ? e.message : String(e) });
+  } finally {
+    if (packs.get(p.id) === p) packs.save(p);
+  }
+});
+
+app.get("/api/packs/:id/export/:fmt", async (req, res) => {
+  const p = packOr404(req, res);
+  if (!p) return;
+  const name = packing.slug(p.title);
+  let out: { type: string; ext: string; body: Buffer };
+  if (req.params.fmt === "md") out = { type: "text/markdown; charset=utf-8", ext: "md", body: Buffer.from(packing.packMarkdown(p)) };
+  else if (req.params.fmt === "zip") {
+    const cards: { name: string; data: Buffer }[] = [];
+    for (const [i, q] of p.draft.quotes.entries()) {
+      const data = q.card && STUDIO_URL ? await studioFile(q.card) : null;
+      if (data) cards.push({ name: `quote-${String(i + 1).padStart(2, "0")}.png`, data });
+    }
+    out = { type: "application/zip", ext: "zip", body: zip(packing.packFiles(p, cards)) };
+  } else return res.status(400).json({ error: "Formats are zip and md" });
+  res.setHeader("Content-Type", out.type);
+  res.setHeader("Content-Disposition", `attachment; filename="${name}-marketing-pack.${out.ext}"`);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.send(out.body);
+});
+
+/** Deletes a pack's drafts; clips and cards already made stay in the studio's outputs. */
+app.delete("/api/packs/:id", requireToken, (req, res) => {
+  const p = packOr404(req, res);
+  if (!p) return;
+  packs.delete(p.id);
+  if (packRun?.id === p.id) packRun.controller.abort();
+  hive.log("writer", "pack", `deleted the marketing pack “${p.title}”`);
+  res.json({ ok: true });
+});
+
+/** Jarvis's marketing pack tools: start one, read it, cut its clips. */
+function packsTools(): LocalToolServer {
+  const pick = (ref: unknown): Pack => {
+    const want = String(ref ?? "").trim().toLowerCase();
+    const all = packs.list();
+    const hits = want ? all.filter((p) => p.id === want || p.title.toLowerCase().includes(want)) : all.slice(0, 1);
+    if (hits.length === 1) return hits[0];
+    throw new Error(`${hits.length ? `More than one marketing pack matches "${ref}"` : `No marketing pack called "${ref}"`}. Packs: ${all.slice(0, 15).map((p) => `"${p.title}" (${p.id})`).join(", ") || "none yet"}`);
+  };
+  const about = (p: Pack) => (p.paused ? `paused${p.error ? `: ${p.error}` : ""}` : p.stage === "done" ? "ready" : p.stage === "listening" ? "hearing the recording" : (packing.packSummary(p).next ?? "writing"));
+  return {
+    name: "packs",
+    description: "Marketing packs: turn a YouTube video or web page into show notes, posts, an email, a blog post, quotes and short captioned clips, as drafts on the Studio page. Nothing is ever posted",
+    notes: "A pack takes several minutes to write: start it, say so, and don't wait for it. Read packs back with read_pack. Only the user posts anything.",
+    timeoutMs: 120_000,
+    tools: [
+      {
+        name: "list_packs",
+        description: "The marketing packs and whether each is ready",
+        inputSchema: { type: "object", properties: {} },
+        readOnly: true,
+        run: async () => ({ text: packs.list().map((p) => `- "${p.title}" (id ${p.id}): ${about(p)}`).join("\n") || "No marketing packs yet." }),
+      },
+      {
+        name: "make_pack",
+        description: "Starts a marketing pack from a YouTube video or web page the user names (theirs, or one they may use)",
+        inputSchema: {
+          type: "object",
+          properties: {
+            url: { type: "string" },
+            title: { type: "string" },
+            speaker: { type: "string", description: "who is speaking or wrote it, if the user says" },
+            audience: { type: "string", description: "who it's for and how it should sound" },
+            call_to_action: { type: "string", description: "what readers should do, only if the user says" },
+            names: { type: "string", description: "names and terms to spell right, if the user gives any" },
+            website: { type: "string" },
+            platforms: { type: "array", items: { type: "string", enum: Object.keys(packing.PLATFORMS) } },
+          },
+          required: ["url"],
+        },
+        readOnly: false,
+        annotations: { destructiveHint: false },
+        run: async (a) => {
+          const p = await startPack({ ...a, cta: a.call_to_action, source: { kind: "url", url: a.url }, project: null });
+          return { text: `Started (id ${p.id}). It takes several minutes; it's under Marketing on the Studio page, and a notice says when it's ready.` };
+        },
+      },
+      {
+        name: "read_pack",
+        description: "A marketing pack's drafts: show notes, hooks, posts, email, blog post, clip ideas",
+        inputSchema: { type: "object", properties: { pack: { type: "string", description: "title or id; leave out for the newest" } } },
+        readOnly: true,
+        run: async (a) => {
+          const p = pick(a.pack);
+          return { text: `"${p.title}" is ${about(p)}.${p.warnings.length ? `\nTo check: ${p.warnings.join("; ")}` : ""}\n\n${packing.packMarkdown(p)}`.slice(0, 24_000) };
+        },
+      },
+      {
+        name: "cut_clips",
+        description: "Cuts a pack's clip ideas into short captioned videos, as a studio job",
+        inputSchema: {
+          type: "object",
+          properties: {
+            pack: { type: "string", description: "title or id; leave out for the newest" },
+            clips: { type: "array", items: { type: "number" }, description: "which ones, counted from 1 (default all)" },
+            aspects: { type: "array", items: { type: "string", enum: ["9:16", "1:1", "16:9"] } },
+            captions: { type: "string", enum: ["highlight", "pop", "box", "subtle", "none"] },
+          },
+        },
+        readOnly: false,
+        annotations: { destructiveHint: false },
+        run: async (a) => {
+          const p = pick(a.pack);
+          const ns = Array.isArray(a.clips) ? a.clips.map(Number) : [];
+          const ids = p.draft.clips.filter((_, i) => ns.includes(i + 1)).map((c) => c.id);
+          if (ns.length && !ids.length) throw new Error(`"${p.title}" has ${p.draft.clips.length} clips`);
+          const job = await cutClips(p, { ids, aspects: a.aspects, captions: a.captions });
+          return { text: `Cutting ${ids.length || p.draft.clips.length} clips (job ${job.id}): about a minute each. They'll be on the Studio page.` };
+        },
+      },
+    ],
+  };
+}
+
 // --- Music studio (studio/: its own container; songs and GPU stems through ComfyUI) --------
 // The dashboard talks to the studio through here, so the studio itself is never published.
 // Reading is open like the rest of the API; changes need the token.
@@ -3172,7 +3534,8 @@ const STUDIO_ROUTES: { method: string; path: RegExp }[] = [
   { method: "POST", path: /^\/(media|audiobook\/preview|songs\/import|pictures|pictures\/(import|text|svg|preview|composite|convert|finish|palette))$/ },
   { method: "DELETE", path: /^\/(outputs|pictures)\/[A-Za-z0-9._/%-]+$/ },
   { method: "GET", path: /^\/(songs|jobs)\/[a-f0-9]{12}$/ },
-  { method: "GET", path: /^\/files\/[A-Za-z0-9._/-]+$/ },
+  // Audiobook chapters and explainers have spaces in their names, so %20 and the like are let through
+  { method: "GET", path: /^\/files\/(?:[A-Za-z0-9._/-]|%[0-9A-Fa-f]{2})+$/ },
   { method: "POST", path: /^\/(songs|jobs)$/ },
   { method: "POST", path: /^\/jobs\/[a-f0-9]{12}\/(cancel|retry)$/ },
   { method: "DELETE", path: /^\/songs\/[a-f0-9]{12}$/ },
@@ -3229,7 +3592,7 @@ app.post("/api/studio/lyrics", requireToken, async (req: Request, res: Response)
 
 app.use("/api/studio", async (req: Request, res: Response) => {
   const [sub, query = ""] = (req.url ?? "/").split("?");
-  if (!STUDIO_ROUTES.some((r) => r.method === req.method && r.path.test(sub)) || sub.includes("..")) return res.status(404).json({ error: "Not found" });
+  if (!STUDIO_ROUTES.some((r) => r.method === req.method && r.path.test(sub)) || /\.\.|%2e|%2f|%5c|%00/i.test(sub)) return res.status(404).json({ error: "Not found" });
   if (!STUDIO_URL) return res.status(503).json({ error: "The music studio isn't set up (STUDIO_URL); start it with docker compose" });
   if (req.method !== "GET" && HARNESS_TOKEN && req.headers.authorization !== `Bearer ${HARNESS_TOKEN}`) return res.status(401).json({ error: "Missing or invalid bearer token" });
   const isFile = sub.startsWith("/files/");

@@ -14,11 +14,12 @@ Windows (COMFY_URL); everything else runs here on the CPU.
   POST /pictures {filename, data}     add a picture (base64); POST /pictures/import {path}
   POST /pictures/text | svg | preview | composite | convert    quick picture tools (answer at once)
   DELETE /outputs/<path>              move a finished file to data/.trash (it can be put back)
-  POST /jobs {type, ...}              split | song | vocals | practice | karaoke | sheet | daw | upscale | edit | audiobook
+  POST /jobs {type, ...}              split | song | vocals | practice | karaoke | sheet | daw | upscale | edit | audiobook | recording | clips
   POST /audiobook/preview {book | text, title?, author?, speed?}   the chapters a book would be read in
   GET  /jobs, /jobs/<id>; POST /jobs/<id>/cancel
   POST /jobs/<id>/retry {prompt?, lyrics?, ...}  run a failed or cancelled job again with the same
                                       settings (and the prompt, lyrics or other settings you change)
+  GET  /transcripts/<job id>          the timed passages a recording job heard
   GET  /outputs                       finished work, newest first
   GET  /files/<path>                  any file under the data folder (byte ranges for players)
 """
@@ -38,7 +39,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from mcstudio import sheet
 from mcstudio.comfy import STEM_NODE, Comfy
 from mcstudio.store import DATA, Jobs, Library, outputs
-from mcstudio import audiobook, imports, pictures, stock, videojobs
+from mcstudio import audiobook, imports, pictures, recordings, stock, videojobs
 from mcstudio.worker import Worker, check_params, job_title, save_upload
 
 MAX_UPLOAD = 150 * 1024 * 1024
@@ -144,6 +145,9 @@ class Handler(BaseHTTPRequestHandler):
             if len(p) == 2 and p[0] == "jobs":
                 j = jobs.get(p[1])
                 return self.send(200, j) if j else self.send(404, {"error": "Job not found"})
+            if len(p) == 2 and p[0] == "transcripts":
+                f = recordings.transcript_file(DATA, p[1])
+                return self.send(200, json.loads(f.read_text())) if f.is_file() else self.send(404, {"error": "Transcript not found"})
             if p == ["outputs"]:
                 return self.send(200, {"outputs": outputs(DATA)})
             if p == ["media"]:
@@ -171,7 +175,9 @@ class Handler(BaseHTTPRequestHandler):
                 q = parse_qs(urlparse(self.path).query).get("q", [""])[0][:200]
                 return self.send(200, {"files": imports.find(q)})
             if len(p) >= 2 and p[0] == "files":
-                return self.file("/".join(p[1:]))
+                from urllib.parse import unquote
+
+                return self.file(unquote("/".join(p[1:])))
             return self.send(404, {"error": "Not found"})
         except ValueError as e:
             return self.send(400, {"error": str(e)})
@@ -372,6 +378,7 @@ ALLOWED = {
     "edit": {"picture", "prompt", "boxes", "keep", "strength", "seed"},
     "audiobook": {"book", "text", "title", "author", "voice", "speed", "chapters", "cover", "announce"},
     **videojobs.ALLOWED,
+    **recordings.ALLOWED,
 }
 
 

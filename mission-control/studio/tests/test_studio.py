@@ -443,6 +443,12 @@ class ServerTests(unittest.TestCase):
         self.assertEqual((code, len(body), headers["Content-Range"].split("/")[0]), (206, 100, "bytes 0-99"))
         self.assertEqual(call("GET", "/files/../../etc/passwd")[0], 404)
         self.assertEqual(call("GET", f"/files/library/{sid}/meta.json")[0], 404, "JSON state isn't served")
+        spaced = tmp / "outputs" / "audiobook" / "02 - the ship.mp3"
+        spaced.parent.mkdir(parents=True)
+        spaced.write_bytes(b"mp3")
+        self.assertEqual(call("GET", "/files/outputs/audiobook/02%20-%20the%20ship.mp3")[:2], (200, b"mp3"), "audiobook chapters have spaces in their names")
+        self.assertEqual(call("GET", "/files/outputs/%2e%2e/%2e%2e/etc%2fpasswd")[0], 404)
+        self.assertEqual(call("GET", f"/files/library/{sid}/meta%2ejson")[0], 404)
         self.assertEqual(call("POST", "/songs", {"data": "!!notbase64"})[0], 400)
         self.assertEqual(call("POST", "/jobs", {"type": "sheet", "song": "000000000000"})[0], 400)
         self.assertEqual(call("DELETE", f"/songs/{sid}")[0] in (200, 409), True)

@@ -31,7 +31,7 @@ export interface EpubInput {
 
 // --- ZIP -------------------------------------------------------------------------
 
-interface ZipEntry {
+export interface ZipEntry {
   name: string;
   data: Buffer;
   /** false stores the file as it is (the EPUB's mimetype must be stored) */
